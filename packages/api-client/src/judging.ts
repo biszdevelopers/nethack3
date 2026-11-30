@@ -17,12 +17,14 @@ import {
     judgingHistoryItemSchema,
     judgingResultSchema,
     judgingRubricSchema,
+    judgingSettingsSchema,
     listResponseSchema,
     rubricTemplateSchema,
     saveEvaluationRequestSchema,
     scoreCurveResponseSchema,
     scoreCurveSchema,
     teamFeedbackResponseSchema,
+    updateJudgingSettingsRequestSchema,
     updateRubricRequestSchema,
     updateRubricTemplateRequestSchema,
     type ApplyRubricTemplateRequest,
@@ -43,12 +45,14 @@ import {
     type JudgingHistoryItem,
     type JudgingResult,
     type JudgingRubric,
+    type JudgingSettings,
     type ListResponse,
     type RubricTemplate,
     type SaveEvaluationRequest,
     type ScoreCurve,
     type ScoreCurveResponse,
     type TeamFeedbackResponse,
+    type UpdateJudgingSettingsRequest,
     type UpdateRubricRequest,
     type UpdateRubricTemplateRequest,
 } from "@nethack/contracts";
@@ -246,6 +250,25 @@ export class JudgingApi {
         return this.client.request("PATCH", `/api/v1/competitions/${editionId}/score-curve`, {
             body: scoreCurveSchema.parse(curve),
             schema: scoreCurveResponseSchema,
+            headers: organizationHeader(organizationId),
+        });
+    }
+
+    async judgingSettings(organizationId: string, editionId: string): Promise<JudgingSettings> {
+        return this.client.request("GET", `/api/v1/competitions/${editionId}/judging-settings`, {
+            schema: judgingSettingsSchema,
+            headers: organizationHeader(organizationId),
+        });
+    }
+
+    async updateJudgingSettings(
+        organizationId: string,
+        editionId: string,
+        input: UpdateJudgingSettingsRequest,
+    ): Promise<JudgingSettings> {
+        return this.client.request("PATCH", `/api/v1/competitions/${editionId}/judging-settings`, {
+            body: updateJudgingSettingsRequestSchema.parse(input),
+            schema: judgingSettingsSchema,
             headers: organizationHeader(organizationId),
         });
     }

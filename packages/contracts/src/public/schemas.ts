@@ -5,6 +5,7 @@ import { teamStatusSchema } from "../teams/schemas.js";
 export const publicRubricCriterionSchema = z.object({
     name: z.string(),
     description: z.string(),
+    minScore: z.number(),
     maxScore: z.number(),
     weight: z.number(),
 });

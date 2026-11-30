@@ -155,6 +155,9 @@ describe("duplicate and racing operations", () => {
     });
 
     it("allows exactly one duplicate team invitation and one duplicate membership", async () => {
+        await queryAsOwner("update competition_editions set team_max_size = 10 where id = $1", [
+            fixture.editionId,
+        ]);
         await queryAsOwner("update teams set max_members = 10, locked_at = null where id = $1", [
             fixture.teamId,
         ]);
@@ -256,7 +259,9 @@ describe("duplicate and racing operations", () => {
         });
         expectStatus(team, 201, "create capacity team");
         const teamId = (team.json() as IdBody).id;
-        await queryAsOwner("update teams set max_members = 3 where id = $1", [teamId]);
+        await queryAsOwner("update competition_editions set team_max_size = 3 where id = $1", [
+            edition.editionId,
+        ]);
 
         for (const contender of [contenderA, contenderB]) {
             const invitation = await harness.authenticatedRequest(captain, {
@@ -272,6 +277,9 @@ describe("duplicate and racing operations", () => {
 
         const tokenA = await invitationToken(fixture.organizationId, emailOf(contenderA));
         const tokenB = await invitationToken(fixture.organizationId, emailOf(contenderB));
+        await queryAsOwner("update competition_editions set team_max_size = 2 where id = $1", [
+            edition.editionId,
+        ]);
         await queryAsOwner("update teams set max_members = 2 where id = $1", [teamId]);
         const accepts = await Promise.all([
             harness.authenticatedRequest(contenderA, {

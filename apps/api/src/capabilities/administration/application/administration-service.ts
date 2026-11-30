@@ -1,25 +1,30 @@
 import type {
     AdministrationUser,
     AuditLog,
+    BulkDeleteAdministrationUsersResult,
     GlobalAdministrator,
     GrantGlobalAdministratorRequest,
     OrganizationRole,
+    PlatformUser,
     RevokeGlobalAdministratorRequest,
 } from "@nethack/contracts";
 import type { AuthContext } from "../../../authentication/types.js";
 import type { Clock } from "../../../core/clock.js";
-import { ConflictError, NotFoundError } from "../../../core/errors.js";
+import { ConflictError, ForbiddenError, NotFoundError } from "../../../core/errors.js";
 import type { AuditLogger } from "../../../infrastructure/audit/audit-logger.js";
 import type { DatabaseConnection } from "../../../infrastructure/database/client.js";
 import type { OrganizationsContract } from "../../organizations/contracts.js";
+import type { TeamsContract } from "../../teams/contracts.js";
 import { redactAuditMetadata } from "./audit-metadata.js";
 import { AdministrationRules } from "../domain/administration-rules.js";
 import type { AccountDeletionRepository } from "../infrastructure/account-deletion-repository.js";
 import type {
     AdministrationRepository,
+    AuditOptions,
     AuditRow,
     GlobalAdministratorRow,
     GlobalAuditOptions,
+    PlatformUserRow,
 } from "../infrastructure/administration-repository.js";
 
 export class AdministrationService {
@@ -29,6 +34,7 @@ export class AdministrationService {
     private readonly audit: AuditLogger;
     private readonly clock: Clock;
     private readonly organizations: OrganizationsContract;
+    private readonly teams: TeamsContract;
 
     constructor(
         database: DatabaseConnection,
@@ -37,6 +43,7 @@ export class AdministrationService {
         audit: AuditLogger,
         clock: Clock,
         organizations: OrganizationsContract,
+        teams: TeamsContract,
     ) {
         this.database = database;
         this.repository = repository;
@@ -44,11 +51,86 @@ export class AdministrationService {
         this.audit = audit;
         this.clock = clock;
         this.organizations = organizations;
+        this.teams = teams;
     }
 
     async listGlobalAdministrators(): Promise<readonly GlobalAdministrator[]> {
         const rows = await this.repository.listAdministrators(this.database.db);
         return rows.map(toGlobalAdministrator);
+    }
+
+    async listPlatformUsers(query: string | null, limit: number): Promise<readonly PlatformUser[]> {
+        const rows = await this.repository.listPlatformUsers(this.database.db, query, limit);
+        return this.attachPlatformDetails(rows);
+    }
+
+    async getPlatformUser(userId: string): Promise<PlatformUser | null> {
+        const row = await this.repository.findPlatformUser(this.database.db, userId);
+        if (row === null) {
+            return null;
+        }
+        const [user] = await this.attachPlatformDetails([row]);
+        return user ?? null;
+    }
+
+    private async attachPlatformDetails(
+        rows: readonly PlatformUserRow[],
+    ): Promise<readonly PlatformUser[]> {
+        if (rows.length === 0) {
+            return [];
+        }
+        const userIds = rows.map((row) => row.userId);
+        const memberships = await this.repository.listMembershipsForUsers(
+            this.database.db,
+            userIds,
+        );
+        const membershipsByUser = new Map<string, PlatformUser["memberships"][number][]>();
+        for (const membership of memberships) {
+            const list = membershipsByUser.get(membership.userId) ?? [];
+            list.push({
+                organizationId: membership.organizationId,
+                organizationName: membership.organizationName,
+                organizationSlug: membership.organizationSlug,
+                role: membership.role,
+                status: membership.status,
+            });
+            membershipsByUser.set(membership.userId, list);
+        }
+        const teamsByUser = new Map<string, PlatformUser["teams"][number][]>();
+        await Promise.all(
+            rows.flatMap((row) =>
+                (membershipsByUser.get(row.userId) ?? []).map(async (membership) => {
+                    const history = await this.teams.listUserTeamHistory(
+                        membership.organizationId,
+                        row.userId,
+                    );
+                    const list = teamsByUser.get(row.userId) ?? [];
+                    for (const team of history) {
+                        list.push({
+                            teamId: team.teamId,
+                            teamName: team.teamName,
+                            editionId: team.editionId,
+                            editionName: team.editionName,
+                            editionSlug: team.editionSlug,
+                            joinedAt: team.joinedAt,
+                            leftAt: team.leftAt,
+                        });
+                    }
+                    teamsByUser.set(row.userId, list);
+                }),
+            ),
+        );
+        return rows.map((row) => ({
+            userId: row.userId,
+            displayName: row.displayName,
+            email: row.email,
+            avatarUrl: row.avatarUrl,
+            status: row.status,
+            isGlobalAdministrator: row.isGlobalAdministrator,
+            memberships: membershipsByUser.get(row.userId) ?? [],
+            teams: teamsByUser.get(row.userId) ?? [],
+            createdAt: row.createdAt.toISOString(),
+        }));
     }
 
     async grant(
@@ -105,6 +187,7 @@ export class AdministrationService {
         input: RevokeGlobalAdministratorRequest,
         ip: string | null,
     ): Promise<void> {
+        AdministrationRules.assertNotSelfRevocation(auth.user.id, userId);
         await this.database.transaction(
             { organizationId: null, userId: auth.user.id },
             async (session) => {
@@ -128,14 +211,7 @@ export class AdministrationService {
         );
     }
 
-    async auditPage(options: {
-        organizationId: string;
-        limit: number;
-        before: Date | null;
-        action: string | null;
-        entityType: string | null;
-        actorUserId: string | null;
-    }): Promise<readonly AuditLog[]> {
+    async auditPage(options: AuditOptions): Promise<readonly AuditLog[]> {
         const rows = await this.repository.auditPage(this.database.db, options);
         return rows.map(toAuditLog);
     }
@@ -178,6 +254,32 @@ export class AdministrationService {
             targetUserId,
             role,
         );
+    }
+
+    async deleteUsers(
+        auth: AuthContext,
+        userIds: readonly string[],
+        ip: string | null,
+    ): Promise<BulkDeleteAdministrationUsersResult> {
+        const deleted: string[] = [];
+        const blocked: { userId: string; reason: string }[] = [];
+        for (const userId of new Set(userIds)) {
+            try {
+                await this.deleteUserAccount(auth, userId, ip);
+                deleted.push(userId);
+            } catch (error) {
+                if (
+                    error instanceof ConflictError ||
+                    error instanceof ForbiddenError ||
+                    error instanceof NotFoundError
+                ) {
+                    blocked.push({ userId, reason: error.message });
+                    continue;
+                }
+                throw error;
+            }
+        }
+        return { deleted, blocked };
     }
 
     async deleteUserAccount(

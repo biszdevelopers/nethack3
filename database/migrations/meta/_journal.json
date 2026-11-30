@@ -92,6 +92,13 @@
             "when": 1795869764978,
             "tag": "0012_legal_stingray",
             "breakpoints": true
+        },
+        {
+            "idx": 13,
+            "version": "7",
+            "when": 1795963468036,
+            "tag": "0013_whole_northstar",
+            "breakpoints": true
         }
     ]
 }

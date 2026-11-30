@@ -59,6 +59,7 @@ export const administrationCapability: CapabilityDefinition = {
             context.audit,
             context.clock,
             organizationsContract,
+            context.contracts.get<TeamsContract>(TEAMS_CONTRACT),
         );
         const editionsContract = context.contracts.get<CompetitionsContract>(COMPETITIONS_CONTRACT);
         const teamsContract = context.contracts.get<TeamsContract>(TEAMS_CONTRACT);
@@ -74,15 +75,20 @@ export const administrationCapability: CapabilityDefinition = {
             submissions: submissionsContract,
             evaluations: judgingContract,
         });
-        const editionService = new EditionAdministrationService({
-            editions: editionsContract,
-            teams: teamsContract,
-            submissions: submissionsContract,
-            judging: judgingContract,
-            projects: context.contracts.get<ProjectsContract>(PROJECTS_CONTRACT),
-            recognition: context.contracts.get<RecognitionContract>(RECOGNITION_CONTRACT),
-            voting: context.contracts.get<VotingContract>(VOTING_CONTRACT),
-        });
+        const editionService = new EditionAdministrationService(
+            {
+                editions: editionsContract,
+                teams: teamsContract,
+                submissions: submissionsContract,
+                judging: judgingContract,
+                projects: context.contracts.get<ProjectsContract>(PROJECTS_CONTRACT),
+                recognition: context.contracts.get<RecognitionContract>(RECOGNITION_CONTRACT),
+                voting: context.contracts.get<VotingContract>(VOTING_CONTRACT),
+                participants: context.contracts.get<ParticipantsContract>(PARTICIPANTS_CONTRACT),
+            },
+            context.database,
+            context.audit,
+        );
         const preflight = new PreflightService(
             {
                 editions: editionsContract,

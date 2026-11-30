@@ -110,7 +110,7 @@ export class PreflightService {
             publishedResults: rounds.some((round) => round.status === "published"),
             teamsBelowMinimumEvaluations: belowMinimumTeams.length,
             belowMinimumTeams,
-            scheduleWarnings: scheduleWarnings(edition, milestones),
+            scheduleWarnings: scheduleWarnings(edition, milestones, rounds),
             voteCapWarnings: voteCapWarnings(evaluatedRounds, eligibleSubmissions, eligibleVoters),
             readiness: {
                 hasTeams: teams > 0,
@@ -135,12 +135,17 @@ function isOpenOrUpcoming(round: VotingRound, now: Date): boolean {
 function scheduleWarnings(
     edition: EditionSummary,
     milestones: readonly { readonly title: string; readonly occursAt: string }[],
+    rounds: readonly VotingRound[],
 ): string[] {
     const warnings: string[] = [];
     const start = edition.startsAt === null ? null : new Date(edition.startsAt);
     const end = edition.endsAt === null ? null : new Date(edition.endsAt);
     const registrationCloses =
         edition.registrationClosesAt === null ? null : new Date(edition.registrationClosesAt);
+    const resultsOpen =
+        edition.resultsOpenAt === null || edition.resultsOpenAt === undefined
+            ? null
+            : new Date(edition.resultsOpenAt);
     if (start !== null && end !== null && end.getTime() < start.getTime()) {
         warnings.push("The edition ends before it starts.");
     }
@@ -150,6 +155,16 @@ function scheduleWarnings(
         registrationCloses.getTime() > start.getTime()
     ) {
         warnings.push("Registration closes after the edition starts.");
+    }
+    if (
+        resultsOpen !== null &&
+        rounds.some(
+            (round) =>
+                round.closesAt !== null &&
+                new Date(round.closesAt).getTime() > resultsOpen.getTime(),
+        )
+    ) {
+        warnings.push("Results open before voting closes.");
     }
     for (const milestone of milestones) {
         const occursAt = new Date(milestone.occursAt);

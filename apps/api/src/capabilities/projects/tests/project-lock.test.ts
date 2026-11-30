@@ -122,7 +122,16 @@ describe("ProjectService update lock rejection", () => {
         const service = new ProjectService(
             database,
             repository,
-            {} as never,
+            {
+                competitions: {
+                    getEdition: async () => ({
+                        status: "active",
+                        startsAt: null,
+                        endsAt: null,
+                    }),
+                },
+                teams: { isTeamMember: async () => false },
+            } as never,
             {} as OutboxPublisher,
             { record: async () => undefined } as unknown as AuditLogger,
             { now: () => now } as Clock,

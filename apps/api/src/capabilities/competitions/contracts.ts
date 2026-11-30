@@ -52,6 +52,14 @@ export interface CompetitionsContract {
     listMilestones(organizationId: string, editionId: string): Promise<readonly Milestone[]>;
     isPublicEdition(editionId: string): Promise<boolean>;
     /**
+     * Removes an edition and every row that cascades from it: divisions,
+     * milestones, rubrics, registrations, teams, projects, submissions, voting
+     * rounds, awards, and results. Callers must refuse the delete while the
+     * edition is live or still holds any of that data. Returns false when the
+     * edition does not exist in the organization.
+     */
+    deleteEdition(organizationId: string, editionId: string): Promise<boolean>;
+    /**
      * Results publication freeze. Moves the edition to `completed` inside the
      * caller's transaction and returns the previous status so unpublishing can
      * restore it. The edition stays frozen while it is `completed` or `archived`.

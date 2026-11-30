@@ -107,6 +107,49 @@ describe("CompetitionRules.assertEditionIsValid", () => {
             ),
         ).toThrow(ValidationError);
     });
+
+    it("rejects results opening before the edition starts", () => {
+        expect(() =>
+            CompetitionRules.assertEditionIsValid(
+                schedule({
+                    startsAt: new Date("2026-03-01T00:00:00.000Z"),
+                    resultsOpenAt: new Date("2026-02-28T00:00:00.000Z"),
+                }),
+            ),
+        ).toThrow(ValidationError);
+    });
+
+    it("accepts results that open when the edition starts or later", () => {
+        expect(() =>
+            CompetitionRules.assertEditionIsValid(
+                schedule({
+                    startsAt: new Date("2026-03-01T00:00:00.000Z"),
+                    resultsOpenAt: new Date("2026-03-01T00:00:00.000Z"),
+                }),
+            ),
+        ).not.toThrow();
+        expect(() =>
+            CompetitionRules.assertEditionIsValid(
+                schedule({
+                    startsAt: new Date("2026-03-01T00:00:00.000Z"),
+                    resultsOpenAt: new Date("2026-05-01T00:00:00.000Z"),
+                }),
+            ),
+        ).not.toThrow();
+    });
+
+    it("skips the results check when the release or the start is unset", () => {
+        expect(() =>
+            CompetitionRules.assertEditionIsValid(
+                schedule({ resultsOpenAt: new Date("2026-02-28T00:00:00.000Z") }),
+            ),
+        ).not.toThrow();
+        expect(() =>
+            CompetitionRules.assertEditionIsValid(
+                schedule({ startsAt: new Date("2026-03-01T00:00:00.000Z") }),
+            ),
+        ).not.toThrow();
+    });
 });
 
 describe("CompetitionRules.assertDivisionTeamSizes", () => {

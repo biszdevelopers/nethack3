@@ -49,6 +49,13 @@ export const judgingCapability: CapabilityDefinition = {
             async getEvaluation(organizationId, assignmentId) {
                 return service.getEvaluation(organizationId, assignmentId);
             },
+            async getScoreCurve(organizationId, editionId) {
+                const stored = await service.getScoreCurveForOrganization(
+                    organizationId,
+                    editionId,
+                );
+                return stored.curve;
+            },
             async listTeamFeedback(organizationId, editionId, teamId) {
                 return service.teamFeedbackForOrganization(organizationId, editionId, teamId);
             },

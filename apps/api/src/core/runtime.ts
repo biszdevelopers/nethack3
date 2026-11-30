@@ -77,7 +77,10 @@ export class NethackRuntime {
             this.clock,
             this.loggerAdapter,
         );
-        const users = new UserService(this.database, this.clock, this.loggerAdapter);
+        if (this.config.basisAuth.internalUrl !== null) {
+            sessions.setInternalStateResolver((subject) => client.fetchInternalUserState(subject));
+        }
+        const users = new UserService(this.config, this.database, this.clock, this.loggerAdapter);
         const login = new LoginService(
             this.config,
             this.database,

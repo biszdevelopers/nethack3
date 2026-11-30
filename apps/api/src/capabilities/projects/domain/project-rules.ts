@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { CompetitionEditionStatus, OrganizationRole, ProjectStatus } from "@nethack/contracts";
 import { ConflictError, ForbiddenError } from "../../../core/errors.js";
+import { submissionWindowState, type SubmissionWindowEdition } from "../../teams/contracts.js";
 
 const PUBLISHABLE_EDITION_STATUSES: ReadonlySet<CompetitionEditionStatus> = new Set([
     "published",
@@ -41,15 +42,35 @@ export class ProjectRules {
         userId: string,
         organizationRole: OrganizationRole,
         projectMemberRole: "owner" | "member" | null,
+        isTeamMember = false,
     ): void {
         if (
             ProjectRules.isOrganizer(organizationRole) ||
             project.ownerUserId === userId ||
-            projectMemberRole === "owner"
+            projectMemberRole !== null ||
+            isTeamMember
         ) {
             return;
         }
-        throw new ForbiddenError("Only the project owner or an organizer may edit this project.");
+        throw new ForbiddenError(
+            "Only a project member, a team member, or an organizer may edit this project.",
+        );
+    }
+
+    /** Team and project changes follow the shared submission window. */
+    static assertSubmissionsOpen(edition: SubmissionWindowEdition, now: Date): void {
+        switch (submissionWindowState(edition, now)) {
+            case "open":
+                return;
+            case "before":
+                throw new ConflictError("The submission window has not opened yet.");
+            case "after":
+                throw new ConflictError(
+                    "The submission deadline has passed. Projects can no longer be created or edited.",
+                );
+            case "closed":
+                throw new ConflictError("This competition is not accepting project changes.");
+        }
     }
 
     static assertNotLocked(lockedAt: Date | null): void {

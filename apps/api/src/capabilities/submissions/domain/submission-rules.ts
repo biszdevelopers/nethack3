@@ -1,18 +1,16 @@
 import {
     missingProjectEvidence,
     PROJECT_EVIDENCE_LABELS,
-    type CompetitionEditionStatus,
     type OrganizationRole,
     type ProjectEvidence,
     type SubmissionStatus,
 } from "@nethack/contracts";
-import { ConflictError } from "../../../core/errors.js";
+import { ConflictError, ValidationError } from "../../../core/errors.js";
+import { submissionWindowState, type SubmissionWindowEdition } from "../../teams/contracts.js";
 
-export interface EditionSubmissionWindow {
-    readonly status: CompetitionEditionStatus;
-    readonly startsAt: string | null;
-    readonly endsAt: string | null;
-}
+export type EditionSubmissionWindow = SubmissionWindowEdition;
+
+const MIN_SUBMITTED_DESCRIPTION = 30;
 
 /** Revision is allowed while a submission is not locked by review. */
 const REVISABLE_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
@@ -25,14 +23,6 @@ const WITHDRAWABLE_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
     "draft",
     "submitted",
     "changes_requested",
-]);
-
-const OPEN_EDITION_STATUSES: ReadonlySet<CompetitionEditionStatus> = new Set([
-    "published",
-    "registration_open",
-    "registration_closed",
-    "active",
-    "judging",
 ]);
 
 /** Explicit review state machine. Statuses outside the map are terminal. */
@@ -82,20 +72,39 @@ export class SubmissionRules {
     }
 
     static assertSubmissionWindow(edition: EditionSubmissionWindow, now: Date): void {
-        if (edition.status === "completed" || edition.status === "archived") {
-            throw new ConflictError(
-                "This competition has ended and no longer accepts submissions.",
-            );
+        switch (submissionWindowState(edition, now)) {
+            case "open":
+                return;
+            case "before":
+                throw new ConflictError("The submission window has not opened yet.");
+            case "after":
+                throw new ConflictError("The submission deadline has passed.");
+            case "closed":
+                throw new ConflictError(
+                    edition.status === "completed" || edition.status === "archived"
+                        ? "This competition has ended and no longer accepts submissions."
+                        : "This competition is not accepting submissions.",
+                );
         }
-        if (!OPEN_EDITION_STATUSES.has(edition.status)) {
-            throw new ConflictError("This competition is not accepting submissions.");
+    }
+
+    /** A submitted version needs a real description; drafts may stay empty. */
+    static assertSubmissionDescription(descriptionMarkdown: string, submit: boolean): void {
+        if (!submit || descriptionMarkdown.trim().length >= MIN_SUBMITTED_DESCRIPTION) {
+            return;
         }
-        if (edition.startsAt !== null && now.getTime() < new Date(edition.startsAt).getTime()) {
-            throw new ConflictError("The submission window has not opened yet.");
-        }
-        if (edition.endsAt !== null && now.getTime() > new Date(edition.endsAt).getTime()) {
-            throw new ConflictError("The submission deadline has passed.");
-        }
+        throw new ValidationError(
+            `A submitted version needs a description of at least ${String(
+                MIN_SUBMITTED_DESCRIPTION,
+            )} characters.`,
+            {
+                descriptionMarkdown: [
+                    `Describe the project in at least ${String(
+                        MIN_SUBMITTED_DESCRIPTION,
+                    )} characters before submitting.`,
+                ],
+            },
+        );
     }
 
     static canTransition(from: SubmissionStatus, to: SubmissionStatus): boolean {

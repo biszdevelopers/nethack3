@@ -23,6 +23,7 @@ import {
 const WORKSPACE_ORIGIN = "http://localhost:5173";
 const API_ORIGIN = "http://localhost:3002";
 const SESSION_COOKIE_NAME = "__Host-nethack_session";
+const LOGIN_FLOW_COOKIE_NAME = "nethack_login";
 const SESSION_ENCRYPTION_KEY = Buffer.from("nethack-test-session-encryption!").toString("base64");
 
 export interface LoginAttempt {
@@ -30,6 +31,7 @@ export interface LoginAttempt {
     readonly callbackUrl: URL;
     readonly code: string | null;
     readonly state: string | null;
+    readonly flowCookie: string;
 }
 
 export interface TestSession {
@@ -129,6 +131,13 @@ export async function startHarness(): Promise<TestHarness> {
         if (location === null) {
             throw new Error("Login start returned no Location header.");
         }
+        const flowValue = extractCookieValue(
+            response.headers["set-cookie"],
+            LOGIN_FLOW_COOKIE_NAME,
+        );
+        if (flowValue === null) {
+            throw new Error("Login start did not set the login flow cookie.");
+        }
         const authorizeResponse = await fetch(location, { redirect: "manual" });
         const redirectLocation = authorizeResponse.headers.get("location");
         if (redirectLocation === null) {
@@ -143,6 +152,7 @@ export async function startHarness(): Promise<TestHarness> {
             callbackUrl,
             code: callbackUrl.searchParams.get("code"),
             state: callbackUrl.searchParams.get("state"),
+            flowCookie: `${LOGIN_FLOW_COOKIE_NAME}=${flowValue}`,
         };
     }
 
@@ -154,6 +164,7 @@ export async function startHarness(): Promise<TestHarness> {
         return runtime.app.inject({
             method: "GET",
             url: `${target.pathname}${target.search}`,
+            headers: { cookie: attempt.flowCookie },
         });
     }
 
@@ -210,7 +221,13 @@ export async function startHarness(): Promise<TestHarness> {
             userId: session.user.id,
             subject,
             sessionId,
-            setCookieHeader: Array.isArray(setCookie) ? (setCookie[0] ?? "") : (setCookie ?? ""),
+            setCookieHeader:
+                (Array.isArray(setCookie)
+                    ? setCookie
+                    : setCookie === undefined
+                      ? []
+                      : [setCookie]
+                ).find((entry) => entry.startsWith(`${SESSION_COOKIE_NAME}=`)) ?? "",
         };
     }
 

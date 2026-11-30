@@ -89,6 +89,35 @@ export const assignmentStatusEnum = pgEnum("assignment_status", [
 
 export const evaluationStatusEnum = pgEnum("evaluation_status", ["draft", "submitted"]);
 
+/** Edition-level judging gate. A missing row means judging is open. */
+export const editionJudgingSettings = pgTable(
+    "edition_judging_settings",
+    {
+        id: uuid("id").primaryKey().defaultRandom(),
+        organizationId: uuid("organization_id")
+            .notNull()
+            .references(() => organizations.id, { onDelete: "cascade" }),
+        editionId: uuid("edition_id").notNull(),
+        open: boolean("open").notNull().default(true),
+        updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+        updatedByUserId: uuid("updated_by_user_id").references(() => users.id, {
+            onDelete: "set null",
+        }),
+    },
+    (table) => [
+        uniqueIndex("edition_judging_settings_org_edition_unique").on(
+            table.organizationId,
+            table.editionId,
+        ),
+        unique("edition_judging_settings_id_org_unique").on(table.id, table.organizationId),
+        foreignKey({
+            name: "edition_judging_settings_edition_fk",
+            columns: [table.editionId, table.organizationId],
+            foreignColumns: [competitionEditions.id, competitionEditions.organizationId],
+        }).onDelete("cascade"),
+    ],
+);
+
 export const judgingRubrics = pgTable(
     "judging_rubrics",
     {

@@ -1,8 +1,9 @@
-import { and, desc, eq, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql, type SQL } from "drizzle-orm";
 import type { DatabaseExecutor, DatabaseSession } from "../../../infrastructure/database/client.js";
 import {
     auditLogs,
     globalAdministrators,
+    organizationMemberships,
     organizations,
     users,
 } from "../../../infrastructure/database/schema/index.js";
@@ -27,6 +28,16 @@ export interface AuditRow {
     readonly createdAt: Date;
 }
 
+export interface AuditOptions {
+    readonly organizationId: string;
+    readonly limit: number;
+    readonly before: Date | null;
+    readonly action: string | null;
+    readonly entityType: string | null;
+    readonly actorUserId: string | null;
+    readonly editionId: string | null;
+}
+
 export interface GlobalAuditOptions {
     readonly organizationId: string | null;
     readonly limit: number;
@@ -34,6 +45,26 @@ export interface GlobalAuditOptions {
     readonly action: string | null;
     readonly entityType: string | null;
     readonly actorUserId: string | null;
+    readonly editionId: string | null;
+}
+
+export interface PlatformUserRow {
+    readonly userId: string;
+    readonly displayName: string;
+    readonly email: string | null;
+    readonly avatarUrl: string | null;
+    readonly status: "active" | "disabled";
+    readonly isGlobalAdministrator: boolean;
+    readonly createdAt: Date;
+}
+
+export interface PlatformMembershipRow {
+    readonly userId: string;
+    readonly organizationId: string;
+    readonly organizationName: string;
+    readonly organizationSlug: string;
+    readonly role: "owner" | "organizer" | "judge" | "participant";
+    readonly status: "pending" | "active" | "suspended" | "removed";
 }
 
 const administratorColumns = {
@@ -43,6 +74,20 @@ const administratorColumns = {
     grantedAt: globalAdministrators.grantedAt,
     grantedByUserId: globalAdministrators.grantedByUserId,
 };
+
+/**
+ * Audit rows that belong to one edition: rows that name it in metadata (for
+ * example team and submission operations), the edition row itself, and any
+ * edition-scoped action recorded with both the entity and the metadata.
+ * Every identifier is bound as a parameter.
+ */
+export function auditEditionCondition(editionId: string): SQL {
+    return sql`(
+        ${auditLogs.metadata}->>'editionId' = ${editionId}
+        or (${auditLogs.entityType} = 'competition_edition' and ${auditLogs.entityId} = ${editionId})
+        or (${auditLogs.entityType} = 'competition_edition' and ${auditLogs.metadata}->>'editionId' = ${editionId})
+    )`;
+}
 
 export class AdministrationRepository {
     /**
@@ -55,6 +100,72 @@ export class AdministrationRepository {
             .from(organizations)
             .orderBy(organizations.id);
         return rows.map((row) => row.id);
+    }
+
+    async listPlatformUsers(
+        db: DatabaseExecutor,
+        query: string | null,
+        limit: number,
+    ): Promise<readonly PlatformUserRow[]> {
+        const search =
+            query === null || query.length === 0
+                ? undefined
+                : sql`(lower(${users.displayName}) like ${`%${query.toLowerCase()}%`} or lower(coalesce(${users.email}, '')) like ${`%${query.toLowerCase()}%`})`;
+        return db
+            .select({
+                userId: users.id,
+                displayName: users.displayName,
+                email: users.email,
+                avatarUrl: users.avatarUrl,
+                status: users.status,
+                isGlobalAdministrator: sql<boolean>`${globalAdministrators.userId} is not null`,
+                createdAt: users.createdAt,
+            })
+            .from(users)
+            .leftJoin(globalAdministrators, eq(globalAdministrators.userId, users.id))
+            .where(search)
+            .orderBy(users.displayName)
+            .limit(limit);
+    }
+
+    async findPlatformUser(db: DatabaseExecutor, userId: string): Promise<PlatformUserRow | null> {
+        const rows = await db
+            .select({
+                userId: users.id,
+                displayName: users.displayName,
+                email: users.email,
+                avatarUrl: users.avatarUrl,
+                status: users.status,
+                isGlobalAdministrator: sql<boolean>`${globalAdministrators.userId} is not null`,
+                createdAt: users.createdAt,
+            })
+            .from(users)
+            .leftJoin(globalAdministrators, eq(globalAdministrators.userId, users.id))
+            .where(eq(users.id, userId))
+            .limit(1);
+        return rows[0] ?? null;
+    }
+
+    async listMembershipsForUsers(
+        db: DatabaseExecutor,
+        userIds: readonly string[],
+    ): Promise<readonly PlatformMembershipRow[]> {
+        if (userIds.length === 0) {
+            return [];
+        }
+        return db
+            .select({
+                userId: organizationMemberships.userId,
+                organizationId: organizationMemberships.organizationId,
+                organizationName: organizations.name,
+                organizationSlug: organizations.slug,
+                role: organizationMemberships.role,
+                status: organizationMemberships.status,
+            })
+            .from(organizationMemberships)
+            .innerJoin(organizations, eq(organizations.id, organizationMemberships.organizationId))
+            .where(inArray(organizationMemberships.userId, [...userIds]))
+            .orderBy(organizations.name);
     }
 
     async listAdministrators(db: DatabaseExecutor): Promise<readonly GlobalAdministratorRow[]> {
@@ -119,17 +230,7 @@ export class AdministrationRepository {
         return rows.length;
     }
 
-    async auditPage(
-        db: DatabaseExecutor,
-        options: {
-            organizationId: string;
-            limit: number;
-            before: Date | null;
-            action: string | null;
-            entityType: string | null;
-            actorUserId: string | null;
-        },
-    ): Promise<readonly AuditRow[]> {
+    async auditPage(db: DatabaseExecutor, options: AuditOptions): Promise<readonly AuditRow[]> {
         const conditions = [eq(auditLogs.organizationId, options.organizationId)];
         if (options.before !== null) {
             conditions.push(lt(auditLogs.createdAt, options.before));
@@ -142,6 +243,9 @@ export class AdministrationRepository {
         }
         if (options.actorUserId !== null) {
             conditions.push(eq(auditLogs.actorUserId, options.actorUserId));
+        }
+        if (options.editionId !== null) {
+            conditions.push(auditEditionCondition(options.editionId));
         }
         return db
             .select({
@@ -181,6 +285,9 @@ export class AdministrationRepository {
         }
         if (options.actorUserId !== null) {
             conditions.push(eq(auditLogs.actorUserId, options.actorUserId));
+        }
+        if (options.editionId !== null) {
+            conditions.push(auditEditionCondition(options.editionId));
         }
         return db
             .select({

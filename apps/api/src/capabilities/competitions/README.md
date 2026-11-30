@@ -17,6 +17,7 @@ Owns competition series, competition editions, divisions, and the edition schedu
 | `getDivision(organizationId, divisionId)` | Division summary. Runs in an organization-scoped transaction. |
 | `listEditions(organizationId)` | All editions for an organization, newest first, including their series name. Runs in an organization-scoped transaction. |
 | `isPublicEdition(editionId)` | True when the edition is visible through the public RLS predicate. Called without tenant context. |
+| `deleteEdition(organizationId, editionId)` | Deletes an edition and the rows that cascade from it (divisions, milestones, rubrics, registrations, teams, projects, submissions, voting rounds, awards, results). Locks the edition row first, then returns `false` when it no longer exists. Callers must refuse the delete while the edition is running or still holds that data. |
 
 ## Tables
 
@@ -62,10 +63,11 @@ All routes require authentication unless listed as public. `x-nethack-organizati
 - `PATCH /approval` with `{ approved: boolean }` records `boardApprovedAt` and the caller, or clears both. It is separate from `requiresBoardApproval`, which is set on create/update. A blank shell defaults `requiresBoardApproval` to true.
 - Activation readiness is checked for both publish paths. A blank shell needs a theme name, `startsAt`, `endsAt`, and board approval. Any edition with `requiresBoardApproval` needs board approval. One `409 conflict` lists every missing item. Judging rubric readiness belongs to the judging capability, so it remains an administration preflight check rather than a publish blocker here.
 - Edition creation accepts `copyFromEditionId` to copy theme, schedule dates, timezone, team sizes, rules, contact fields, divisions, and milestones from another edition in the same series. It never copies registrations, teams, projects, results, or a judging rubric. `isBlankStart: true` creates only the shell and cannot be combined with a copy.
-- Team size bounds (`teamMinSize <= teamMaxSize`) and date ordering are validated on create and on update using the merged edition state. Division bounds use the same rule.
+- Team size bounds (`teamMinSize <= teamMaxSize`) and date ordering are validated on create and on update using the merged edition state. Division bounds use the same rule. Update also rejects `resultsOpenAt` earlier than `startsAt` when both are set (`400 validation_error`).
 - Edition lists are organizer views of every status, newest first, with cursor/limit pagination and an optional `seriesId` filter. `GET /organizations/:organizationId/competitions/:seriesId/editions` is the series-scoped equivalent.
 - Series slug is immutable. Series updates accept name and description only.
 - A series can be deleted only when it has no editions. A division can be deleted only when no registrations or teams reference it. Milestones can be deleted freely. Refused deletes return `409 conflict`.
+- `deleteEdition` is a contract-only operation: it removes an edition and everything that cascades from it, so the administration capability owns the guard that refuses a running edition or one that still holds teams, registrations, submissions, published results, or awards. The edition row is locked before the delete, which serializes the delete with in-flight child inserts; a child row committed between the guard and the lock is still cascaded.
 - Series and edition slugs are unique per organization; divisions are unique per edition. PostgreSQL `23505` violations become `409 conflict`.
 - Edition detail counts are real row counts. Missing rows produce `0`.
 - Divisions are ordered by name, milestones by occurrence time.
@@ -94,9 +96,11 @@ Audited organizer mutations:
 
 Published event: `competitions.edition.published` with `{ editionId, organizationId, actorUserId, name, slug, publishedAt }`.
 
+`competition.edition.deleted` is written by the administration capability through Core audit because the delete contract carries no actor; it records `{ editionId, name, slug }`.
+
 ## Tests
 
-`tests/competition-rules.test.ts` covers every allowed and forbidden status transition, publish eligibility, team-size bounds, date ordering, division bounds, and the series/division deletion guards. `tests/edition-theme.test.ts` covers the theme fields and results visibility flags in the create, update, and public contracts. `tests/contact-channels.test.ts` covers organizer contact validation and the public contact payload. `tests/season-approval.test.ts` covers approval transitions, copy/blank-shell creation, activation blockers, and public theme masking. The tests are pure and do not require a database.
+`tests/competition-rules.test.ts` covers every allowed and forbidden status transition, publish eligibility, team-size bounds, date ordering including results release before the start, division bounds, and the series/division deletion guards. `tests/edition-lifecycle.test.ts` covers lifecycle transitions, the empty-edition delete, and the results release update validation against a fake repository. `tests/edition-theme.test.ts` covers the theme fields and results visibility flags in the create, update, and public contracts. `tests/contact-channels.test.ts` covers organizer contact validation and the public contact payload. `tests/season-approval.test.ts` covers approval transitions, copy/blank-shell creation, activation blockers, and public theme masking. The tests are pure and do not require a database.
 
 ## Extraction
 

@@ -356,6 +356,39 @@ describe("PreflightService schedule warnings", () => {
         ]);
     });
 
+    it("flags results opening before a voting round closes", async () => {
+        const preflight = await new PreflightService(
+            sources({
+                edition: edition({ resultsOpenAt: "2026-04-20T00:00:00.000Z" }),
+                rounds: [
+                    round({
+                        name: "Community vote",
+                        status: "closed",
+                        closesAt: "2026-04-21T00:00:00.000Z",
+                    }),
+                ],
+            }),
+            clock,
+        ).forEdition(organizationId, editionId);
+
+        expect(preflight.scheduleWarnings).toEqual(["Results open before voting closes."]);
+    });
+
+    it("accepts results that open after every round closes", async () => {
+        const preflight = await new PreflightService(
+            sources({
+                edition: edition({ resultsOpenAt: "2026-04-21T00:00:00.000Z" }),
+                rounds: [
+                    round({ status: "closed", closesAt: "2026-04-20T00:00:00.000Z" }),
+                    round({ status: "open", closesAt: null }),
+                ],
+            }),
+            clock,
+        ).forEdition(organizationId, editionId);
+
+        expect(preflight.scheduleWarnings).toEqual([]);
+    });
+
     it("skips schedule checks without an edition window", async () => {
         const preflight = await new PreflightService(
             sources({ milestones: [milestone("Any time", "2030-01-01T00:00:00.000Z")] }),

@@ -1,3 +1,4 @@
+import type { CompetitionEditionStatus } from "@nethack/contracts";
 import { ConflictError, ForbiddenError } from "../../../core/errors.js";
 
 export interface UserDeletionBlockers {
@@ -30,10 +31,35 @@ const BLOCKER_LABELS: readonly (readonly [keyof UserDeletionBlockers, string])[]
     ["soleOwnedOrganizations", "the last owner of an organization"],
 ];
 
+export interface EditionDeletionState {
+    readonly status: CompetitionEditionStatus;
+    readonly teams: number;
+    readonly registrations: number;
+    readonly submissions: number;
+    readonly resultsPublished: boolean;
+    readonly awards: number;
+}
+
+/** Only an edition that never started and holds no history can be deleted. */
+const DELETABLE_EDITION_STATUSES: ReadonlySet<CompetitionEditionStatus> = new Set([
+    "draft",
+    "published",
+    "registration_open",
+    "registration_closed",
+    "completed",
+    "archived",
+]);
+
 export class AdministrationRules {
     static assertCanRevoke(administratorCount: number): void {
         if (administratorCount <= 1) {
             throw new ConflictError("The platform must retain at least one global administrator.");
+        }
+    }
+
+    static assertNotSelfRevocation(actorUserId: string, targetUserId: string): void {
+        if (actorUserId === targetUserId) {
+            throw new ForbiddenError("You cannot revoke your own global administrator access.");
         }
     }
 
@@ -74,6 +100,40 @@ export class AdministrationRules {
             throw new ConflictError(
                 "Results are published; unpublish the results before reopening a submission.",
             );
+        }
+    }
+
+    static editionDeletionBlockers(state: EditionDeletionState): readonly string[] {
+        const blockers: string[] = [];
+        if (!DELETABLE_EDITION_STATUSES.has(state.status)) {
+            blockers.push(`the edition is ${state.status}`);
+        }
+        if (state.teams > 0) {
+            blockers.push(`${String(state.teams)} team${state.teams === 1 ? "" : "s"}`);
+        }
+        if (state.registrations > 0) {
+            blockers.push(
+                `${String(state.registrations)} registration${state.registrations === 1 ? "" : "s"}`,
+            );
+        }
+        if (state.submissions > 0) {
+            blockers.push(
+                `${String(state.submissions)} submission${state.submissions === 1 ? "" : "s"}`,
+            );
+        }
+        if (state.resultsPublished) {
+            blockers.push("published results");
+        }
+        if (state.awards > 0) {
+            blockers.push(`${String(state.awards)} award${state.awards === 1 ? "" : "s"}`);
+        }
+        return blockers;
+    }
+
+    static assertEditionIsDeletable(state: EditionDeletionState): void {
+        const blockers = AdministrationRules.editionDeletionBlockers(state);
+        if (blockers.length > 0) {
+            throw new ConflictError(`The edition cannot be deleted: ${blockers.join("; ")}.`);
         }
     }
 }

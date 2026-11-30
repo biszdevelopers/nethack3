@@ -57,6 +57,7 @@ export interface ResultAssemblyInput {
     readonly edition: PublicResultsEdition;
     readonly showScores: boolean;
     readonly showRanking: boolean;
+    readonly scoreCurveLabel?: string;
     readonly judging: readonly JudgingResult[];
     readonly voting: readonly VoteResult[];
     readonly teams: readonly AssemblyTeam[];
@@ -70,6 +71,7 @@ export interface ResultAssemblyInput {
 export interface TeamResultView {
     readonly teamId: string;
     readonly teamName: string;
+    readonly divisionName: string | null;
     readonly project: { readonly id: string; readonly title: string } | null;
     readonly submissionId: string | null;
     readonly submittedCount: number;
@@ -267,6 +269,7 @@ export function assemblePublicResults(input: ResultAssemblyInput): PublicResults
         edition: input.edition,
         showScores: input.showScores,
         showRanking: input.showRanking,
+        scoreCurveLabel: input.scoreCurveLabel ?? "Default",
         judgingEntries,
         votingRounds,
         peopleChoice,
@@ -315,6 +318,7 @@ export function findTeamResult(results: PublicResults, teamId: string): TeamResu
     return {
         teamId,
         teamName,
+        divisionName: entry?.divisionName ?? null,
         project,
         submissionId: entry?.submissionId ?? null,
         submittedCount: entry?.submittedCount ?? 0,

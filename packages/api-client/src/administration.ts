@@ -3,6 +3,9 @@ import {
     administrationTeamSchema,
     administrationUserSchema,
     auditLogSchema,
+    bulkDeleteAdministrationUsersRequestSchema,
+    bulkDeleteAdministrationUsersResultSchema,
+    deleteAdministrationTeamsRequestSchema,
     createDebugAiSessionRequestSchema,
     databaseExportQuerySchema,
     debugAiExchangeSchema,
@@ -13,6 +16,7 @@ import {
     globalAdministratorSchema,
     grantGlobalAdministratorRequestSchema,
     listResponseSchema,
+    platformUserSchema,
     reopenAdministrationSubmissionRequestSchema,
     reportSummarySchema,
     revokeGlobalAdministratorRequestSchema,
@@ -24,6 +28,7 @@ import {
     type AdministrationTeam,
     type AdministrationUser,
     type AuditLog,
+    type BulkDeleteAdministrationUsersResult,
     type CreateDebugAiSessionRequest,
     type DatabaseExportFormat,
     type DebugAiExchange,
@@ -35,6 +40,8 @@ import {
     type GrantGlobalAdministratorRequest,
     type ListResponse,
     type OrganizationRole,
+    type PlatformUser,
+    type PlatformUserListQuery,
     type ReopenAdministrationSubmissionRequest,
     type ReportSummary,
     type RevokeGlobalAdministratorRequest,
@@ -47,6 +54,7 @@ const administratorListSchema = listResponseSchema(globalAdministratorSchema);
 const auditListSchema = listResponseSchema(auditLogSchema);
 const userListSchema = listResponseSchema(administrationUserSchema);
 const teamListSchema = listResponseSchema(administrationTeamSchema);
+const platformUserListSchema = listResponseSchema(platformUserSchema);
 
 export interface AuditQuery {
     readonly cursor?: string;
@@ -54,6 +62,7 @@ export interface AuditQuery {
     readonly action?: string;
     readonly entityType?: string;
     readonly actorUserId?: string;
+    readonly editionId?: string;
 }
 
 export interface GlobalAuditQuery extends AuditQuery {
@@ -103,6 +112,7 @@ export class AdministrationApi {
                 action: query.action,
                 entityType: query.entityType,
                 actorUserId: query.actorUserId,
+                editionId: query.editionId,
             },
             schema: auditListSchema,
         });
@@ -117,6 +127,7 @@ export class AdministrationApi {
                 action: query.action,
                 entityType: query.entityType,
                 actorUserId: query.actorUserId,
+                editionId: query.editionId,
             },
             schema: auditListSchema,
         });
@@ -161,6 +172,37 @@ export class AdministrationApi {
         });
     }
 
+    async platformUsers(
+        query: PlatformUserListQuery = { limit: 50 },
+    ): Promise<ListResponse<PlatformUser>> {
+        return this.client.request("GET", "/api/v1/admin/users", {
+            query: {
+                query: query.query,
+                limit: query.limit,
+            },
+            schema: platformUserListSchema,
+        });
+    }
+
+    async platformUser(userId: string): Promise<PlatformUser> {
+        return this.client.request("GET", `/api/v1/admin/users/${userId}`, {
+            schema: platformUserSchema,
+        });
+    }
+
+    async deleteUsers(userIds: readonly string[]): Promise<BulkDeleteAdministrationUsersResult> {
+        return this.client.request("DELETE", "/api/v1/admin/users", {
+            body: bulkDeleteAdministrationUsersRequestSchema.parse({ userIds }),
+            schema: bulkDeleteAdministrationUsersResultSchema,
+        });
+    }
+
+    async deleteEdition(organizationId: string, editionId: string): Promise<void> {
+        await this.client.request("DELETE", `/api/v1/administration/editions/${editionId}`, {
+            headers: organizationHeader(organizationId),
+        });
+    }
+
     async updateTeamStatus(
         organizationId: string,
         editionId: string,
@@ -184,6 +226,17 @@ export class AdministrationApi {
             `/api/v1/administration/editions/${editionId}/teams/${teamId}`,
             { headers: organizationHeader(organizationId) },
         );
+    }
+
+    async deleteTeams(
+        organizationId: string,
+        editionId: string,
+        teamIds: readonly string[],
+    ): Promise<void> {
+        await this.client.request("DELETE", `/api/v1/administration/editions/${editionId}/teams`, {
+            body: deleteAdministrationTeamsRequestSchema.parse({ teamIds }),
+            headers: organizationHeader(organizationId),
+        });
     }
 
     async reopenSubmission(

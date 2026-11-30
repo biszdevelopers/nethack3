@@ -19,6 +19,7 @@ import {
     judgingHistoryItemSchema,
     judgingResultSchema,
     judgingRubricSchema,
+    judgingSettingsSchema,
     listResponseSchema,
     publicRubricSchema,
     rubricTemplateSchema,
@@ -26,6 +27,7 @@ import {
     scoreCurveResponseSchema,
     scoreCurveSchema,
     teamFeedbackResponseSchema,
+    updateJudgingSettingsRequestSchema,
     updateRubricRequestSchema,
     updateRubricTemplateRequestSchema,
 } from "@nethack/contracts";
@@ -244,6 +246,49 @@ export async function registerJudgingRoutes(
                 request.ip,
             );
             return reply.status(201).send(rubric);
+        },
+    );
+
+    app.get(
+        "/api/v1/competitions/:editionId/judging-settings",
+        {
+            schema: {
+                params: editionParams,
+                response: { 200: judgingSettingsSchema },
+            },
+        },
+        async (request) => {
+            const auth = await guard.require(request);
+            const access = await guard.requireOrganization(request, auth);
+            guard.requireOrganizer(access);
+            return service.getJudgingSettings(
+                auth,
+                access.organizationId,
+                request.params.editionId,
+            );
+        },
+    );
+
+    app.patch(
+        "/api/v1/competitions/:editionId/judging-settings",
+        {
+            schema: {
+                params: editionParams,
+                body: updateJudgingSettingsRequestSchema,
+                response: { 200: judgingSettingsSchema },
+            },
+        },
+        async (request) => {
+            const auth = await guard.require(request);
+            const access = await guard.requireOrganization(request, auth);
+            guard.requireOrganizer(access);
+            return service.updateJudgingSettings(
+                auth,
+                access.organizationId,
+                request.params.editionId,
+                request.body,
+                request.ip,
+            );
         },
     );
 

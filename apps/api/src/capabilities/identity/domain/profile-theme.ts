@@ -1,17 +1,19 @@
 import { PROFILE_THEME_MAX_BYTES, profileThemeSchema } from "@nethack/contracts";
 import { ValidationError } from "../../../core/errors.js";
 
-const DATA_URL_PATTERN = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
+const DATA_URL_PATTERN = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
 
 /**
  * Re-validates an uploaded theme on the server. The client-declared MIME type
- * must match the file signature, and the decoded image must fit the 1 MB cap.
+ * must match the file signature, and the decoded image must fit the 7 MB cap.
  * SVG is not accepted because it can carry script content.
  */
 export function normalizeProfileTheme(input: string): string {
     const match = DATA_URL_PATTERN.exec(input);
     if (match === null) {
-        throw new ValidationError("Profile theme images must be PNG, JPEG, or WebP data URLs.");
+        throw new ValidationError(
+            "Profile theme images must be PNG, JPEG, GIF, or WebP data URLs.",
+        );
     }
     const mimeType = match[1] ?? "";
     const encoded = match[2] ?? "";
@@ -20,7 +22,7 @@ export function normalizeProfileTheme(input: string): string {
         throw new ValidationError("The profile theme image is empty.");
     }
     if (bytes.length > PROFILE_THEME_MAX_BYTES) {
-        throw new ValidationError("Profile theme images must be 1 MB or smaller.");
+        throw new ValidationError("Profile theme images must be 7 MB or smaller.");
     }
     if (!matchesSignature(mimeType, bytes)) {
         throw new ValidationError("The profile theme image data does not match its file type.");
@@ -52,6 +54,12 @@ function matchesSignature(mimeType: string, bytes: Buffer): boolean {
             );
         case "image/jpeg":
             return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+        case "image/gif":
+            return (
+                bytes.length >= 6 &&
+                (bytes.subarray(0, 6).toString("ascii") === "GIF87a" ||
+                    bytes.subarray(0, 6).toString("ascii") === "GIF89a")
+            );
         case "image/webp":
             return (
                 bytes.length >= 12 &&

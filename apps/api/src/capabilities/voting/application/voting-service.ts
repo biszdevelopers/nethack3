@@ -3,6 +3,7 @@ import type {
     CastBallotRequest,
     CreateVotingRoundRequest,
     OrganizationRole,
+    UpdateVotingRoundRequest,
     VoteResult,
     VotableSubmission,
     VotingRound,
@@ -296,6 +297,149 @@ export class VotingService {
             },
         );
         return toVotingRound(row);
+    }
+
+    async updateRound(
+        auth: AuthContext,
+        organizationId: string,
+        roundId: string,
+        input: UpdateVotingRoundRequest,
+        ip: string | null,
+    ): Promise<VotingRound> {
+        const preview = await this.requireRound(organizationId, roundId);
+        await this.requireUnfrozenEdition(organizationId, preview.editionId);
+        const row = await this.database.transaction(
+            { organizationId, userId: auth.user.id },
+            async (session) => {
+                const round = await this.requireLockedRound(session, organizationId, roundId);
+                VotingRules.assertDetailsEditable(round.status);
+                const opensAt =
+                    input.opensAt === undefined ? round.opensAt : parseNullable(input.opensAt);
+                const closesAt =
+                    input.closesAt === undefined ? round.closesAt : parseNullable(input.closesAt);
+                VotingRules.assertSchedule(opensAt, closesAt);
+                const updated = await this.repository.updateRoundDetails(session, {
+                    organizationId,
+                    roundId,
+                    name: input.name ?? round.name,
+                    description: input.description ?? round.description,
+                    eligibleRoles: normalizeEligibleRoles(
+                        input.eligibleRoles ?? round.eligibleRoles,
+                    ),
+                    maxSelections: input.maxSelections ?? round.maxSelections,
+                    maxVotesPerUser: input.maxVotesPerUser ?? round.maxVotesPerUser,
+                    opensAt,
+                    closesAt,
+                    updatedAt: this.clock.now(),
+                });
+                if (updated === null) {
+                    throw new NotFoundError("The voting round was not found.");
+                }
+                await this.audit.record(session, {
+                    organizationId,
+                    actorUserId: auth.user.id,
+                    action: "voting.round.updated",
+                    entityType: "voting_round",
+                    entityId: roundId,
+                    metadata: {
+                        editionId: round.editionId,
+                        status: round.status,
+                        fields: Object.keys(input),
+                    },
+                    ip,
+                });
+                return updated;
+            },
+        );
+        return toVotingRound(row);
+    }
+
+    async reopenRound(
+        auth: AuthContext,
+        organizationId: string,
+        roundId: string,
+        ip: string | null,
+    ): Promise<VotingRound> {
+        const preview = await this.requireRound(organizationId, roundId);
+        await this.requireUnfrozenEdition(organizationId, preview.editionId);
+        const organizationName = await this.requireOrganizationName(organizationId);
+        const row = await this.database.transaction(
+            { organizationId, userId: auth.user.id },
+            async (session) => {
+                const round = await this.requireLockedRound(session, organizationId, roundId);
+                VotingRules.assertReopenable(round.status);
+                const updated = await this.repository.updateRound(session, {
+                    organizationId,
+                    roundId,
+                    status: "open",
+                    updatedAt: this.clock.now(),
+                    publishedAt: null,
+                });
+                if (updated === null) {
+                    throw new NotFoundError("The voting round was not found.");
+                }
+                await this.audit.record(session, {
+                    organizationId,
+                    actorUserId: auth.user.id,
+                    action: "voting.round.reopened",
+                    entityType: "voting_round",
+                    entityId: roundId,
+                    metadata: { editionId: round.editionId, previousStatus: round.status },
+                    ip,
+                });
+                await this.publishRoundEvent(
+                    session,
+                    domainEvents.votingOpened,
+                    updated,
+                    organizationName,
+                );
+                return updated;
+            },
+        );
+        return toVotingRound(row);
+    }
+
+    async deleteRound(
+        auth: AuthContext,
+        organizationId: string,
+        roundId: string,
+        ip: string | null,
+    ): Promise<void> {
+        const preview = await this.requireRound(organizationId, roundId);
+        await this.requireUnfrozenEdition(organizationId, preview.editionId);
+        await this.database.transaction(
+            { organizationId, userId: auth.user.id },
+            async (session) => {
+                const round = await this.requireLockedRound(session, organizationId, roundId);
+                const ballots = await this.repository.countBallots(
+                    session.db,
+                    organizationId,
+                    roundId,
+                );
+                if (ballots > 0) {
+                    throw new ConflictError(
+                        "This round already has ballots. Close it instead of deleting it.",
+                    );
+                }
+                const deleted = await this.repository.deleteRound(session, organizationId, roundId);
+                if (deleted === null) {
+                    throw new NotFoundError("The voting round was not found.");
+                }
+                await this.audit.record(session, {
+                    organizationId,
+                    actorUserId: auth.user.id,
+                    action: "voting.round.deleted",
+                    entityType: "voting_round",
+                    entityId: roundId,
+                    metadata: {
+                        editionId: round.editionId,
+                        name: round.name,
+                        status: round.status,
+                    },
+                    ip,
+                });
+            },
+        );
     }
 
     async publishRound(

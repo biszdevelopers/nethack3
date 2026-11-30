@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { publicResultsSchema, type JudgingResult, type VoteResult } from "@nethack/contracts";
+import {
+    publicResultsSchema,
+    scoreCurveLabel,
+    type JudgingResult,
+    type VoteResult,
+} from "@nethack/contracts";
 import {
     applyReviewThreshold,
     assemblePublicResults,
@@ -18,6 +23,37 @@ const PROJECT_A = "c0000000-0000-4000-8000-000000000001";
 const PROJECT_B = "c0000000-0000-4000-8000-000000000002";
 const DIVISION = "d0000000-0000-4000-8000-000000000001";
 const AWARD = "e0000000-0000-4000-8000-000000000001";
+
+describe("scoreCurveLabel", () => {
+    it("labels the identity endpoints as the default curve", () => {
+        expect(
+            scoreCurveLabel([
+                { rawScore: 0, displayScore: 0 },
+                { rawScore: 100, displayScore: 100 },
+            ]),
+        ).toBe("Default");
+    });
+
+    it("labels an identity curve with extra points as linear", () => {
+        expect(
+            scoreCurveLabel([
+                { rawScore: 0, displayScore: 0 },
+                { rawScore: 50, displayScore: 50 },
+                { rawScore: 100, displayScore: 100 },
+            ]),
+        ).toBe("Linear");
+    });
+
+    it("labels a non-identity curve as custom", () => {
+        expect(
+            scoreCurveLabel([
+                { rawScore: 0, displayScore: 0 },
+                { rawScore: 50, displayScore: 65 },
+                { rawScore: 100, displayScore: 100 },
+            ]),
+        ).toBe("Custom curve");
+    });
+});
 
 function judging(
     overrides: Partial<JudgingResult> &

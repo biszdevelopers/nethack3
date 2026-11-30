@@ -67,6 +67,25 @@ export const scoreCurveResponseSchema = z.object({
 });
 export type ScoreCurveResponse = z.infer<typeof scoreCurveResponseSchema>;
 
+/**
+ * A stable label for a score curve. The default curve is the identity mapping
+ * used when an edition has no saved curve; every other identity mapping is
+ * linear. Anything else is a custom presentation curve.
+ */
+export function scoreCurveLabel(points: readonly ScoreCurvePoint[]): string {
+    const isIdentity = points.every((point) => point.displayScore === point.rawScore);
+    if (!isIdentity) {
+        return "Custom curve";
+    }
+    const isDefault =
+        points.length === 2 &&
+        points[0]?.rawScore === 0 &&
+        points[0]?.displayScore === 0 &&
+        points[1]?.rawScore === 100 &&
+        points[1]?.displayScore === 100;
+    return isDefault ? "Default" : "Linear";
+}
+
 export const criterionSchema = z.object({
     id: idSchema,
     name: z.string(),
@@ -328,9 +347,10 @@ export const evaluationScoreSchema = z.object({
 });
 export type EvaluationScore = z.infer<typeof evaluationScoreSchema>;
 
+/** A draft may omit criteria and the comment; submission enforces completeness. */
 export const saveEvaluationRequestSchema = z
     .object({
-        scores: z.array(evaluationScoreSchema).min(1).max(20),
+        scores: z.array(evaluationScoreSchema).max(20),
         overallComment: z.string().max(4000).default(""),
     })
     .strict();
@@ -545,6 +565,22 @@ export const teamFeedbackResponseSchema = z.object({
     feedback: z.array(teamFeedbackEntrySchema),
 });
 export type TeamFeedbackResponse = z.infer<typeof teamFeedbackResponseSchema>;
+
+/** Edition-level switch that closes judge evaluation saves and submissions. */
+export const judgingSettingsSchema = z.object({
+    editionId: idSchema,
+    open: z.boolean(),
+    updatedAt: isoDateTimeSchema.nullable(),
+    updatedByUserId: idSchema.nullable(),
+});
+export type JudgingSettings = z.infer<typeof judgingSettingsSchema>;
+
+export const updateJudgingSettingsRequestSchema = z
+    .object({
+        open: z.boolean(),
+    })
+    .strict();
+export type UpdateJudgingSettingsRequest = z.infer<typeof updateJudgingSettingsRequestSchema>;
 
 export const MIN_JUDGE_COMMENT_LENGTH = 20;
 

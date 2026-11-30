@@ -1,5 +1,40 @@
-import type { TeamRole, TeamStatus } from "@nethack/contracts";
+import type { CompetitionEditionStatus, TeamRole, TeamStatus } from "@nethack/contracts";
 import type { DatabaseSession } from "../../infrastructure/database/client.js";
+
+export interface SubmissionWindowEdition {
+    readonly status: CompetitionEditionStatus;
+    readonly startsAt: string | null;
+    readonly endsAt: string | null;
+}
+
+export type SubmissionWindowState = "open" | "before" | "after" | "closed";
+
+const SUBMISSION_OPEN_STATUSES: ReadonlySet<CompetitionEditionStatus> = new Set([
+    "published",
+    "registration_open",
+    "registration_closed",
+    "active",
+]);
+
+/**
+ * Teams, their projects, and their submissions share one window. Reopening a
+ * submission clears its lock but never moves this window.
+ */
+export function submissionWindowState(
+    edition: SubmissionWindowEdition,
+    now: Date,
+): SubmissionWindowState {
+    if (!SUBMISSION_OPEN_STATUSES.has(edition.status)) {
+        return "closed";
+    }
+    if (edition.startsAt !== null && now.getTime() < new Date(edition.startsAt).getTime()) {
+        return "before";
+    }
+    if (edition.endsAt !== null && now.getTime() > new Date(edition.endsAt).getTime()) {
+        return "after";
+    }
+    return "open";
+}
 
 export interface TeamSummary {
     readonly id: string;
@@ -19,6 +54,7 @@ export interface TeamSummary {
 export interface TeamMemberSummary {
     readonly userId: string;
     readonly displayName: string;
+    readonly email: string | null;
     readonly avatarUrl: string | null;
     readonly role: TeamRole;
     readonly joinedAt: string;
@@ -106,6 +142,34 @@ export interface TeamsContract {
         organizationId: string,
         editionId: string,
         teamId: string,
+    ): Promise<void>;
+    /**
+     * Removes a team regardless of its members or submission. Member rows,
+     * invitations, and the team are deleted; submissions, projects, and
+     * participants keep their history with `teamId` cleared by the foreign key.
+     */
+    forceDeleteTeam(
+        actor: TeamAdministrationActor,
+        organizationId: string,
+        teamId: string,
+    ): Promise<void>;
+    /** Force-deletes every listed team that belongs to the edition. */
+    forceDeleteTeams(
+        actor: TeamAdministrationActor,
+        organizationId: string,
+        editionId: string,
+        teamIds: readonly string[],
+    ): Promise<void>;
+    /**
+     * Organizer recovery from a mistaken status. Every transition is allowed
+     * except into or out of `disbanded`, which stays terminal.
+     */
+    overrideTeamStatus(
+        actor: TeamAdministrationActor,
+        organizationId: string,
+        teamId: string,
+        status: TeamStatus,
+        reason: string,
     ): Promise<void>;
 }
 

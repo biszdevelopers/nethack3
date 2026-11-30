@@ -35,6 +35,7 @@ export interface EditionSchedule {
     readonly registrationClosesAt: Date | null;
     readonly startsAt: Date | null;
     readonly endsAt: Date | null;
+    readonly resultsOpenAt?: Date | null;
 }
 
 export interface EditionActivationState {
@@ -216,6 +217,16 @@ export class CompetitionRules {
         ) {
             throw new ValidationError("The end must not precede the start.", {
                 endsAt: ["The end must not precede the start."],
+            });
+        }
+        if (
+            schedule.resultsOpenAt !== undefined &&
+            schedule.resultsOpenAt !== null &&
+            schedule.startsAt !== null &&
+            schedule.resultsOpenAt < schedule.startsAt
+        ) {
+            throw new ValidationError("Results cannot open before the edition starts.", {
+                resultsOpenAt: ["Results cannot open before the edition starts."],
             });
         }
     }

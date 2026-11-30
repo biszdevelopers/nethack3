@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { DatabaseExecutor, DatabaseSession } from "../../../infrastructure/database/client.js";
 import { ballots, votes, votingRounds } from "../../../infrastructure/database/schema/index.js";
 
@@ -22,7 +22,20 @@ export interface RoundStatusUpdate {
     readonly roundId: string;
     readonly status: "open" | "closed" | "published";
     readonly updatedAt: Date;
-    readonly publishedAt?: Date;
+    readonly publishedAt?: Date | null;
+}
+
+export interface RoundDetailsUpdate {
+    readonly organizationId: string;
+    readonly roundId: string;
+    readonly name: string;
+    readonly description: string;
+    readonly eligibleRoles: readonly string[];
+    readonly maxSelections: number;
+    readonly maxVotesPerUser: number;
+    readonly opensAt: Date | null;
+    readonly closesAt: Date | null;
+    readonly updatedAt: Date;
 }
 
 export interface NewBallotValues {
@@ -152,6 +165,58 @@ export class VotingRepository {
                     eq(votingRounds.organizationId, values.organizationId),
                     eq(votingRounds.id, values.roundId),
                 ),
+            )
+            .returning();
+        return rows[0] ?? null;
+    }
+
+    async updateRoundDetails(
+        session: DatabaseSession,
+        values: RoundDetailsUpdate,
+    ): Promise<VotingRoundRow | null> {
+        const rows = await session.db
+            .update(votingRounds)
+            .set({
+                name: values.name,
+                description: values.description,
+                eligibleRoles: [...values.eligibleRoles],
+                maxSelections: values.maxSelections,
+                maxVotesPerUser: values.maxVotesPerUser,
+                opensAt: values.opensAt,
+                closesAt: values.closesAt,
+                updatedAt: values.updatedAt,
+            })
+            .where(
+                and(
+                    eq(votingRounds.organizationId, values.organizationId),
+                    eq(votingRounds.id, values.roundId),
+                ),
+            )
+            .returning();
+        return rows[0] ?? null;
+    }
+
+    async countBallots(
+        db: DatabaseExecutor,
+        organizationId: string,
+        roundId: string,
+    ): Promise<number> {
+        const rows = await db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(ballots)
+            .where(and(eq(ballots.organizationId, organizationId), eq(ballots.roundId, roundId)));
+        return rows[0]?.count ?? 0;
+    }
+
+    async deleteRound(
+        session: DatabaseSession,
+        organizationId: string,
+        roundId: string,
+    ): Promise<VotingRoundRow | null> {
+        const rows = await session.db
+            .delete(votingRounds)
+            .where(
+                and(eq(votingRounds.organizationId, organizationId), eq(votingRounds.id, roundId)),
             )
             .returning();
         return rows[0] ?? null;

@@ -3,6 +3,7 @@ import {
     castBallotRequestSchema,
     createVotingRoundRequestSchema,
     listResponseSchema,
+    updateVotingRoundRequestSchema,
     voteResultSchema,
     votableSubmissionSchema,
     votingRoundSchema,
@@ -10,6 +11,7 @@ import {
     type CastBallotRequest,
     type CreateVotingRoundRequest,
     type ListResponse,
+    type UpdateVotingRoundRequest,
     type VoteResult,
     type VotableSubmission,
     type VotingRound,
@@ -46,6 +48,31 @@ export class VotingApi {
         return this.client.request("POST", `/api/v1/competitions/${editionId}/voting-rounds`, {
             body: createVotingRoundRequestSchema.parse(input),
             schema: votingRoundSchema,
+            headers: organizationHeader(organizationId),
+        });
+    }
+
+    async updateRound(
+        organizationId: string,
+        roundId: string,
+        input: UpdateVotingRoundRequest,
+    ): Promise<VotingRound> {
+        return this.client.request("PATCH", `/api/v1/voting-rounds/${roundId}`, {
+            body: updateVotingRoundRequestSchema.parse(input),
+            schema: votingRoundSchema,
+            headers: organizationHeader(organizationId),
+        });
+    }
+
+    async reopenRound(organizationId: string, roundId: string): Promise<VotingRound> {
+        return this.client.request("POST", `/api/v1/voting-rounds/${roundId}/reopen`, {
+            schema: votingRoundSchema,
+            headers: organizationHeader(organizationId),
+        });
+    }
+
+    async deleteRound(organizationId: string, roundId: string): Promise<void> {
+        await this.client.request("DELETE", `/api/v1/voting-rounds/${roundId}`, {
             headers: organizationHeader(organizationId),
         });
     }

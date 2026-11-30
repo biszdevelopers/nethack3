@@ -1,4 +1,5 @@
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { decodeJwt } from "jose";
 import type { AppConfig } from "../core/configuration.js";
 import type { Clock } from "../core/clock.js";
 import type { Logger } from "../core/logger.js";
@@ -7,6 +8,7 @@ import {
     globalAdministrators,
     organizationMemberships,
     organizations,
+    revokedAccessTokens,
     sessions,
     users,
 } from "../infrastructure/database/schema/index.js";
@@ -37,12 +39,38 @@ export class SessionService {
     private readonly config: AppConfig;
     private readonly clock: Clock;
     private readonly logger: Logger;
+    private internalStateResolver:
+        | ((
+              subject: string,
+          ) => Promise<{ disabled: boolean; tokensValidAfter: number | null } | null>)
+        | null = null;
+    private readonly internalStateCache = new Map<
+        string,
+        {
+            readonly expiresAt: number;
+            readonly state: { disabled: boolean; tokensValidAfter: number | null };
+        }
+    >();
 
     constructor(database: DatabaseConnection, config: AppConfig, clock: Clock, logger: Logger) {
         this.database = database;
         this.config = config;
         this.clock = clock;
         this.logger = logger.child({ component: "sessions" });
+    }
+
+    /**
+     * The bearer path already checks revocation and provider state. Cookie
+     * sessions must apply the same checks to the stored access token so a
+     * backchannel revocation or a disabled account ends the browser session.
+     */
+    setInternalStateResolver(
+        resolver: (subject: string) => Promise<{
+            disabled: boolean;
+            tokensValidAfter: number | null;
+        } | null>,
+    ): void {
+        this.internalStateResolver = resolver;
     }
 
     async create(
@@ -128,6 +156,11 @@ export class SessionService {
             return null;
         }
 
+        if (!(await this.validateStoredToken(row.session.accessTokenEncrypted, now))) {
+            await this.revoke(row.session.id, "identity_token_invalid");
+            return null;
+        }
+
         const memberships = await this.loadMemberships(row.user.id);
         const administrator = await this.isGlobalAdministrator(row.user.id);
         const currentKey = this.config.session.encryptionKeys[0];
@@ -153,6 +186,73 @@ export class SessionService {
             permissions: [],
             expiresAt: row.session.expiresAt,
         };
+    }
+
+    private async validateStoredToken(encrypted: string | null, now: Date): Promise<boolean> {
+        if (encrypted === null) {
+            return true;
+        }
+        let payload: ReturnType<typeof decodeJwt>;
+        try {
+            payload = decodeJwt(decryptSecret(encrypted, this.config.session.encryptionKeys));
+        } catch {
+            return false;
+        }
+
+        if (typeof payload.jti === "string") {
+            const denied = await this.database.db
+                .select({
+                    jti: revokedAccessTokens.jti,
+                    validAfter: revokedAccessTokens.validAfter,
+                })
+                .from(revokedAccessTokens)
+                .where(eq(revokedAccessTokens.jti, payload.jti))
+                .limit(1);
+            const denial = denied[0];
+            if (
+                denial !== undefined &&
+                typeof payload.iat === "number" &&
+                payload.iat >= Math.floor(denial.validAfter.getTime() / 1000)
+            ) {
+                return false;
+            }
+        }
+
+        if (this.internalStateResolver === null || typeof payload.sub !== "string") {
+            return true;
+        }
+        const state = await this.internalState(payload.sub, now);
+        if (state === null || state.disabled) {
+            return false;
+        }
+        if (
+            state.tokensValidAfter !== null &&
+            typeof payload.iat === "number" &&
+            payload.iat <= state.tokensValidAfter
+        ) {
+            return false;
+        }
+        return true;
+    }
+
+    private async internalState(
+        subject: string,
+        now: Date,
+    ): Promise<{ disabled: boolean; tokensValidAfter: number | null } | null> {
+        const cached = this.internalStateCache.get(subject);
+        if (cached !== undefined && cached.expiresAt > now.getTime()) {
+            return cached.state;
+        }
+        const resolver = this.internalStateResolver;
+        if (resolver === null) {
+            return null;
+        }
+        const state = await resolver(subject).catch(() => null);
+        if (state === null) {
+            return null;
+        }
+        this.internalStateCache.set(subject, { expiresAt: now.getTime() + 60_000, state });
+        return state;
     }
 
     async loadMemberships(userId: string): Promise<readonly SessionMembership[]> {

@@ -5,11 +5,12 @@ import type {
     TeamStatus,
 } from "@nethack/contracts";
 import { ConflictError, ForbiddenError, ValidationError } from "../../../core/errors.js";
+import { submissionWindowState } from "../contracts.js";
 
 export interface EditionTeamPolicy {
     readonly status: CompetitionEditionStatus;
-    readonly registrationOpensAt: string | null;
-    readonly registrationClosesAt: string | null;
+    readonly startsAt: string | null;
+    readonly endsAt: string | null;
     readonly teamMinSize: number;
     readonly teamMaxSize: number;
 }
@@ -23,12 +24,6 @@ export interface TeamSizeLimits {
     readonly min: number;
     readonly max: number;
 }
-
-/** Team creation is allowed only while the edition is accepting registrations. */
-const TEAM_CREATION_STATUSES: readonly CompetitionEditionStatus[] = [
-    "published",
-    "registration_open",
-];
 
 type InactiveTeamStatus = "withdrawn" | "disqualified" | "no_show" | "disbanded";
 
@@ -60,21 +55,21 @@ const INACTIVE_MESSAGES: Readonly<Record<InactiveTeamStatus, string>> = {
 };
 
 export class TeamRules {
-    static assertEditionAcceptsTeams(edition: EditionTeamPolicy, now: Date): void {
-        if (!TEAM_CREATION_STATUSES.includes(edition.status)) {
-            throw new ConflictError("This competition is not accepting new teams.");
-        }
-        if (
-            edition.registrationOpensAt !== null &&
-            now.getTime() < new Date(edition.registrationOpensAt).getTime()
-        ) {
-            throw new ConflictError("Team creation has not opened yet.");
-        }
-        if (
-            edition.registrationClosesAt !== null &&
-            now.getTime() > new Date(edition.registrationClosesAt).getTime()
-        ) {
-            throw new ConflictError("Team creation has closed.");
+    /** Team and project changes follow the shared submission window. */
+    static assertSubmissionsOpen(edition: EditionTeamPolicy, now: Date): void {
+        switch (submissionWindowState(edition, now)) {
+            case "open":
+                return;
+            case "before":
+                throw new ConflictError("The submission window has not opened yet.");
+            case "after":
+                throw new ConflictError(
+                    "The submission deadline has passed. Ask an organizer to reopen the submission.",
+                );
+            case "closed":
+                throw new ConflictError(
+                    "This competition is not accepting team or project changes.",
+                );
         }
     }
 
@@ -169,6 +164,19 @@ export class TeamRules {
             throw new ConflictError(
                 `A ${statusLabel(from)} team cannot move to ${statusLabel(to)}.`,
             );
+        }
+    }
+
+    /**
+     * Organizer override bypasses the participant status machine but keeps
+     * disbanded terminal, so a deleted roster cannot come back to life.
+     */
+    static assertOverrideTransition(from: TeamStatus, to: TeamStatus): void {
+        if (from === to) {
+            return;
+        }
+        if (from === "disbanded" || to === "disbanded") {
+            throw new ConflictError("A disbanded team is terminal and cannot be restored.");
         }
     }
 

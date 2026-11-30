@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import type { SubmissionStatus, TeamStatus } from "@nethack/contracts";
+import type {
+    CompetitionEditionStatus,
+    SubmissionStatus,
+    TeamStatus,
+    VotingRoundStatus,
+} from "@nethack/contracts";
 import type { AuthContext } from "../../../authentication/types.js";
 import { FixedClock } from "../../../core/clock.js";
-import { ForbiddenError } from "../../../core/errors.js";
+import { ConflictError, ForbiddenError, ValidationError } from "../../../core/errors.js";
 import type { OutboxPublisher } from "../../../core/outbox.js";
 import type { AuditLogger } from "../../../infrastructure/audit/audit-logger.js";
 import type {
@@ -37,7 +42,7 @@ const OTHER_TEAM_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 const now = new Date("2026-06-15T12:00:00.000Z");
 
-function edition(): EditionSummary {
+function edition(status: CompetitionEditionStatus = "voting"): EditionSummary {
     return {
         id: EDITION_ID,
         organizationId: ORGANIZATION_ID,
@@ -46,7 +51,7 @@ function edition(): EditionSummary {
         name: "Edition",
         slug: "edition",
         description: "",
-        status: "voting",
+        status,
         timezone: "UTC",
         registrationOpensAt: null,
         registrationClosesAt: null,
@@ -120,20 +125,20 @@ function submission(id: string, teamId: string, status: SubmissionStatus): Submi
     };
 }
 
-function round(): VotingRoundRow {
+function round(status: VotingRoundStatus = "open"): VotingRoundRow {
     return {
         id: ROUND_ID,
         organizationId: ORGANIZATION_ID,
         editionId: EDITION_ID,
         name: "Community choice",
         description: "",
-        status: "open",
+        status,
         eligibleRoles: ["participant", "judge"],
         maxSelections: 10,
         maxVotesPerUser: 0,
         opensAt: null,
         closesAt: null,
-        publishedAt: null,
+        publishedAt: status === "published" ? now : null,
         createdAt: now,
         updatedAt: now,
     };
@@ -169,11 +174,17 @@ interface HarnessOptions {
     readonly teamStatus?: TeamStatus | null;
     readonly submissions?: readonly SubmissionSummary[];
     readonly approvedParticipant?: boolean;
+    readonly roundStatus?: VotingRoundStatus;
+    readonly editionStatus?: CompetitionEditionStatus;
+    readonly ballotCount?: number;
 }
 
 interface Harness {
     readonly service: VotingService;
     readonly deleteVotesForSubmission: ReturnType<typeof vi.fn>;
+    readonly updateRoundDetails: ReturnType<typeof vi.fn>;
+    readonly updateRound: ReturnType<typeof vi.fn>;
+    readonly deleteRound: ReturnType<typeof vi.fn>;
     readonly auditEntries: Parameters<AuditLogger["record"]>[1][];
 }
 
@@ -190,10 +201,57 @@ function harness(options: HarnessOptions = {}): Harness {
         ): Promise<T> => work(session),
     } as unknown as DatabaseConnection;
     const deleteVotesForSubmission = vi.fn(async () => 2);
+    const updateRoundDetails = vi.fn(
+        async (
+            _session: DatabaseSession,
+            values: {
+                readonly name: string;
+                readonly description: string;
+                readonly eligibleRoles: readonly string[];
+                readonly maxSelections: number;
+                readonly maxVotesPerUser: number;
+                readonly opensAt: Date | null;
+                readonly closesAt: Date | null;
+            },
+        ) => ({
+            ...round(options.roundStatus),
+            name: values.name,
+            description: values.description,
+            eligibleRoles: [...values.eligibleRoles],
+            maxSelections: values.maxSelections,
+            maxVotesPerUser: values.maxVotesPerUser,
+            opensAt: values.opensAt,
+            closesAt: values.closesAt,
+            updatedAt: now,
+        }),
+    );
+    const updateRound = vi.fn(
+        async (
+            _session: DatabaseSession,
+            values: {
+                readonly status: "open" | "closed" | "published";
+                readonly publishedAt?: Date | null;
+            },
+        ) => ({
+            ...round(options.roundStatus),
+            status: values.status,
+            publishedAt:
+                values.publishedAt === undefined
+                    ? round(options.roundStatus).publishedAt
+                    : values.publishedAt,
+            updatedAt: now,
+        }),
+    );
+    const deleteRound = vi.fn(async () => round(options.roundStatus));
     const repository = {
-        listRounds: async () => [round()],
-        findRound: async () => round(),
+        listRounds: async () => [round(options.roundStatus)],
+        findRound: async () => round(options.roundStatus),
+        lockRound: async () => round(options.roundStatus),
         deleteVotesForSubmission,
+        updateRoundDetails,
+        updateRound,
+        countBallots: async () => options.ballotCount ?? 0,
+        deleteRound,
     } as unknown as VotingRepository;
     const submissions = (
         options.submissions ?? [
@@ -210,7 +268,7 @@ function harness(options: HarnessOptions = {}): Harness {
             teamId === OTHER_TEAM_ID ? otherTeam() : team("ready", DIVISION_ID),
     } as unknown as TeamsContract;
     const competitions = {
-        getEdition: async () => edition(),
+        getEdition: async () => edition(options.editionStatus ?? "voting"),
         getDivision: async (_organizationId: string, divisionId: string) =>
             division(divisionId, divisionId === DIVISION_ID ? "Open" : "Junior"),
     } as unknown as CompetitionsContract;
@@ -255,6 +313,9 @@ function harness(options: HarnessOptions = {}): Harness {
             new FixedClock(now),
         ),
         deleteVotesForSubmission,
+        updateRoundDetails,
+        updateRound,
+        deleteRound,
         auditEntries,
     };
 }
@@ -371,5 +432,124 @@ describe("VotingService.removeSubmissionVotes", () => {
                 ip: null,
             },
         ]);
+    });
+});
+
+describe("VotingService round management", () => {
+    it("updates details while the round is open and audits the change", async () => {
+        const { service, updateRoundDetails, auditEntries } = harness({ roundStatus: "open" });
+
+        const updated = await service.updateRound(
+            auth(ORGANIZER_ID),
+            ORGANIZATION_ID,
+            ROUND_ID,
+            { name: "Revised round", maxSelections: 4 },
+            "203.0.113.5",
+        );
+
+        expect(updated).toMatchObject({ name: "Revised round", maxSelections: 4 });
+        expect(updateRoundDetails).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({
+                roundId: ROUND_ID,
+                name: "Revised round",
+                maxSelections: 4,
+            }),
+        );
+        expect(auditEntries.at(-1)).toMatchObject({
+            action: "voting.round.updated",
+            entityId: ROUND_ID,
+            metadata: { fields: ["name", "maxSelections"] },
+        });
+    });
+
+    it("rejects a schedule that closes before it opens", async () => {
+        const { service } = harness();
+
+        await expect(
+            service.updateRound(
+                auth(ORGANIZER_ID),
+                ORGANIZATION_ID,
+                ROUND_ID,
+                {
+                    opensAt: "2026-06-20T12:00:00.000Z",
+                    closesAt: "2026-06-19T12:00:00.000Z",
+                },
+                null,
+            ),
+        ).rejects.toBeInstanceOf(ValidationError);
+    });
+
+    it("rejects detail edits on a published round", async () => {
+        const { service } = harness({ roundStatus: "published" });
+
+        await expect(
+            service.updateRound(
+                auth(ORGANIZER_ID),
+                ORGANIZATION_ID,
+                ROUND_ID,
+                { name: "Too late" },
+                null,
+            ),
+        ).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it("reopens a closed round and clears publishedAt", async () => {
+        const { service, updateRound, auditEntries } = harness({ roundStatus: "closed" });
+
+        const reopened = await service.reopenRound(
+            auth(ORGANIZER_ID),
+            ORGANIZATION_ID,
+            ROUND_ID,
+            null,
+        );
+
+        expect(reopened.status).toBe("open");
+        expect(updateRound).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ status: "open", publishedAt: null }),
+        );
+        expect(auditEntries.at(-1)).toMatchObject({
+            action: "voting.round.reopened",
+            metadata: { previousStatus: "closed" },
+        });
+    });
+
+    it("refuses to reopen while edition results are published", async () => {
+        const { service } = harness({ roundStatus: "closed", editionStatus: "completed" });
+
+        await expect(
+            service.reopenRound(auth(ORGANIZER_ID), ORGANIZATION_ID, ROUND_ID, null),
+        ).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it("refuses to reopen a round that is already open", async () => {
+        const { service } = harness({ roundStatus: "open" });
+
+        await expect(
+            service.reopenRound(auth(ORGANIZER_ID), ORGANIZATION_ID, ROUND_ID, null),
+        ).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it("refuses to delete a round with ballots", async () => {
+        const { service, deleteRound } = harness({ roundStatus: "closed", ballotCount: 2 });
+
+        await expect(
+            service.deleteRound(auth(ORGANIZER_ID), ORGANIZATION_ID, ROUND_ID, null),
+        ).rejects.toBeInstanceOf(ConflictError);
+        expect(deleteRound).not.toHaveBeenCalled();
+    });
+
+    it("deletes a round with no ballots and audits the deletion", async () => {
+        const { service, deleteRound, auditEntries } = harness({ roundStatus: "draft" });
+
+        await service.deleteRound(auth(ORGANIZER_ID), ORGANIZATION_ID, ROUND_ID, null);
+
+        expect(deleteRound).toHaveBeenCalledWith(expect.anything(), ORGANIZATION_ID, ROUND_ID);
+        expect(auditEntries.at(-1)).toMatchObject({
+            action: "voting.round.deleted",
+            entityId: ROUND_ID,
+            metadata: { status: "draft" },
+        });
     });
 });

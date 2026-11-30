@@ -56,6 +56,23 @@ export const createVotingRoundRequestSchema = z
     .strict();
 export type CreateVotingRoundRequest = z.infer<typeof createVotingRoundRequestSchema>;
 
+export const updateVotingRoundRequestSchema = z
+    .object({
+        name: z.string().trim().min(2).max(120).optional(),
+        description: z.string().max(2000).optional(),
+        eligibleRoles: z
+            .array(z.enum(["participant", "judge", "organizer"]))
+            .min(1)
+            .optional(),
+        maxSelections: z.number().int().min(2).max(50).optional(),
+        maxVotesPerUser: z.number().int().min(0).max(50).optional(),
+        opensAt: isoDateTimeSchema.nullable().optional(),
+        closesAt: isoDateTimeSchema.nullable().optional(),
+    })
+    .strict()
+    .refine((value) => Object.keys(value).length > 0, "Provide at least one field to update.");
+export type UpdateVotingRoundRequest = z.infer<typeof updateVotingRoundRequestSchema>;
+
 export const castBallotRequestSchema = z
     .object({
         scores: z.array(ballotScoreSchema).min(1).max(50),

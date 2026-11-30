@@ -10,7 +10,7 @@ import type {
     TeamAward,
     UpdateAwardRequest,
 } from "@nethack/contracts";
-import { MINIMUM_PUBLIC_REVIEWS, publicResultsSchema } from "@nethack/contracts";
+import { MINIMUM_PUBLIC_REVIEWS, publicResultsSchema, scoreCurveLabel } from "@nethack/contracts";
 import type { AuthContext } from "../../../authentication/types.js";
 import type { Clock } from "../../../core/clock.js";
 import { domainEvents } from "../../../core/domain-event.js";
@@ -542,21 +542,34 @@ export class RecognitionService {
             currentTeam === null || results === null
                 ? null
                 : findTeamResult(results, currentTeam.id);
+        const currentFeedback =
+            results === null || currentView === null
+                ? { entries: [] as MyResultsFeedback[], withheld: false }
+                : await this.feedbackView(organizationId, editionId, currentView);
         const current =
             currentTeam === null
                 ? null
                 : {
                       teamId: currentTeam.id,
                       teamName: currentTeam.name,
+                      divisionName: currentView?.divisionName ?? null,
                       score:
                           results?.showScores === true && currentView !== null
                               ? (currentView.displayScore ?? currentView.averageScore)
                               : null,
+                      averageScore:
+                          results?.showScores === true && currentView !== null
+                              ? currentView.averageScore
+                              : null,
+                      displayScore:
+                          results?.showScores === true && currentView !== null
+                              ? currentView.displayScore
+                              : null,
+                      scoreCurveLabel: results?.scoreCurveLabel ?? "Default",
                       rank: results?.showRanking === true ? (currentView?.rank ?? null) : null,
-                      feedback:
-                          results === null || currentView === null
-                              ? []
-                              : await this.teamFeedback(organizationId, editionId, currentView),
+                      feedback: currentFeedback.entries,
+                      feedbackWithheld: currentFeedback.withheld,
+                      feedbackThreshold: MINIMUM_PUBLIC_REVIEWS,
                       awards: [...(currentView?.awards ?? [])],
                   };
 
@@ -588,17 +601,28 @@ export class RecognitionService {
                     if (view === null) {
                         return null;
                     }
+                    const pastFeedback = await this.feedbackView(
+                        organizationId,
+                        pastTeam.editionId,
+                        view,
+                    );
                     return {
                         editionId: pastTeam.editionId,
                         editionName: pastTeam.editionName,
                         editionSlug: pastTeam.editionSlug,
                         teamId: pastTeam.teamId,
                         teamName: pastTeam.teamName,
+                        divisionName: view.divisionName,
                         score: pastResults.showScores
                             ? (view.displayScore ?? view.averageScore)
                             : null,
+                        averageScore: pastResults.showScores ? view.averageScore : null,
+                        displayScore: pastResults.showScores ? view.displayScore : null,
+                        scoreCurveLabel: pastResults.scoreCurveLabel,
                         rank: pastResults.showRanking ? view.rank : null,
-                        feedback: await this.teamFeedback(organizationId, pastTeam.editionId, view),
+                        feedback: pastFeedback.entries,
+                        feedbackWithheld: pastFeedback.withheld,
+                        feedbackThreshold: MINIMUM_PUBLIC_REVIEWS,
                         awards: [...view.awards],
                         publishedAt: pastRow.publishedAt.toISOString(),
                     };
@@ -687,23 +711,34 @@ export class RecognitionService {
         };
     }
 
-    private async teamFeedback(
+    /**
+     * Written feedback is withheld until the review threshold is met. The
+     * explicit flag lets the participant UI explain the wait instead of
+     * silently rendering nothing.
+     */
+    private async feedbackView(
         organizationId: string,
         editionId: string,
         view: TeamResultView,
-    ): Promise<MyResultsFeedback[]> {
+    ): Promise<{ entries: MyResultsFeedback[]; withheld: boolean }> {
+        if (view.submittedCount === 0) {
+            return { entries: [], withheld: false };
+        }
         if (view.submittedCount < MINIMUM_PUBLIC_REVIEWS) {
-            return [];
+            return { entries: [], withheld: true };
         }
         const feedback = await this.judging.listTeamFeedback(
             organizationId,
             editionId,
             view.teamId,
         );
-        return feedback.flatMap((entry): MyResultsFeedback[] => {
-            const comment = entry.comment.trim();
-            return comment.length === 0 ? [] : [{ comment, submittedAt: entry.submittedAt }];
-        });
+        return {
+            entries: feedback.flatMap((entry): MyResultsFeedback[] => {
+                const comment = entry.comment.trim();
+                return comment.length === 0 ? [] : [{ comment, submittedAt: entry.submittedAt }];
+            }),
+            withheld: false,
+        };
     }
 
     private async buildSnapshot(
@@ -713,19 +748,27 @@ export class RecognitionService {
     ): Promise<PublicResults> {
         const edition = await this.requireEdition(organizationId, editionId);
         const organization = await this.requireOrganization(organizationId);
-        const [teamRows, submissionRows, judgingRows, votingRows, awardRows, assignmentRows] =
-            await Promise.all([
-                this.teams.listEditionTeams(organizationId, editionId),
-                this.submissions.listEditionSubmissions(organizationId, editionId),
-                this.judging.listEditionResults(organizationId, editionId),
-                this.voting.getPublishedResults(organizationId, editionId),
-                this.database.transaction({ organizationId }, (session) =>
-                    this.repository.listAwards(session.db, organizationId, editionId),
-                ),
-                this.database.transaction({ organizationId }, (session) =>
-                    this.repository.listTeamAwards(session.db, organizationId, editionId),
-                ),
-            ]);
+        const [
+            teamRows,
+            submissionRows,
+            judgingRows,
+            votingRows,
+            awardRows,
+            assignmentRows,
+            curve,
+        ] = await Promise.all([
+            this.teams.listEditionTeams(organizationId, editionId),
+            this.submissions.listEditionSubmissions(organizationId, editionId),
+            this.judging.listEditionResults(organizationId, editionId),
+            this.voting.getPublishedResults(organizationId, editionId),
+            this.database.transaction({ organizationId }, (session) =>
+                this.repository.listAwards(session.db, organizationId, editionId),
+            ),
+            this.database.transaction({ organizationId }, (session) =>
+                this.repository.listTeamAwards(session.db, organizationId, editionId),
+            ),
+            this.judging.getScoreCurve(organizationId, editionId),
+        ]);
         const divisionIds = [
             ...new Set(
                 teamRows.flatMap((team) => (team.divisionId === null ? [] : [team.divisionId])),
@@ -740,6 +783,7 @@ export class RecognitionService {
             edition: toPublicEdition(edition, organization.name, organization.slug),
             showScores: edition.showScores,
             showRanking: edition.showRanking,
+            scoreCurveLabel: scoreCurveLabel(curve.points),
             judging: judgingRows,
             voting: votingRows,
             teams: teamRows.map((team) => ({

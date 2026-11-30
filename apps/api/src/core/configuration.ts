@@ -48,6 +48,7 @@ const environmentSchema = z.object({
     BASIS_AUTH_REDIRECT_URI: z.url().default("http://localhost:3002/api/v1/auth/callback"),
     BASIS_AUTH_POST_LOGOUT_REDIRECT_URI: z.url().default("http://localhost:5173/"),
     BASIS_AUTH_ALLOW_INSECURE_HTTP: booleanString.default(false),
+    INITIAL_ADMIN_EMAILS: z.string().default(""),
 
     STORAGE_ROOT: z.string().default("./storage"),
     MAX_UPLOAD_BYTES: z.coerce
@@ -62,7 +63,7 @@ const environmentSchema = z.object({
         .min(1024)
         .max(10 * 1024 * 1024)
         .default(1024 * 1024),
-    RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100000).default(300),
+    RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100000).default(1200),
     RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
 
     SMTP_URL: optionalUrl,
@@ -118,6 +119,7 @@ export interface AppConfig {
         readonly postLogoutRedirectUri: string;
         readonly allowInsecureHttp: boolean;
     };
+    readonly initialAdminEmails: readonly string[];
     readonly storage: {
         readonly root: string;
         readonly maxUploadBytes: number;
@@ -176,6 +178,24 @@ function assertHttpsInProduction(url: string, name: string, isProduction: boolea
     }
 }
 
+function assertAuthRedirectUri(name: string, value: string): void {
+    const url = new URL(value);
+    if (url.username || url.password) {
+        throw new Error(`${name} cannot contain credentials.`);
+    }
+    if (url.hash) {
+        throw new Error(`${name} cannot contain a fragment.`);
+    }
+}
+
+function parseEmailList(raw: string): readonly string[] {
+    const emails = raw
+        .split(",")
+        .map((email) => email.trim().toLowerCase())
+        .filter((email) => email.length > 0);
+    return Object.freeze([...new Set(emails)]);
+}
+
 export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConfig {
     const parsed = environmentSchema.parse(env);
     const isProduction = parsed.NODE_ENV === "production";
@@ -187,12 +207,21 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
         ["ASSET_ORIGIN", parsed.ASSET_ORIGIN],
         ["BASIS_AUTH_ISSUER", parsed.BASIS_AUTH_ISSUER],
         ["BASIS_AUTH_REDIRECT_URI", parsed.BASIS_AUTH_REDIRECT_URI],
+        ["BASIS_AUTH_POST_LOGOUT_REDIRECT_URI", parsed.BASIS_AUTH_POST_LOGOUT_REDIRECT_URI],
     ] as const) {
         assertHttpsInProduction(value, name, isProduction);
     }
+    assertAuthRedirectUri("BASIS_AUTH_REDIRECT_URI", parsed.BASIS_AUTH_REDIRECT_URI);
+    assertAuthRedirectUri(
+        "BASIS_AUTH_POST_LOGOUT_REDIRECT_URI",
+        parsed.BASIS_AUTH_POST_LOGOUT_REDIRECT_URI,
+    );
 
     if (isProduction && parsed.BASIS_AUTH_CLIENT_SECRET === "nethack-dev-secret-value") {
         throw new Error("The development Basis Auth client secret must not be used in production.");
+    }
+    if (isProduction && parsed.BASIS_AUTH_CLIENT_ID === "nethack-dev") {
+        throw new Error("The development Basis Auth client ID must not be used in production.");
     }
     if (isProduction && parsed.BASIS_AUTH_ALLOW_INSECURE_HTTP) {
         throw new Error("BASIS_AUTH_ALLOW_INSECURE_HTTP is forbidden in production.");
@@ -235,6 +264,7 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
             postLogoutRedirectUri: parsed.BASIS_AUTH_POST_LOGOUT_REDIRECT_URI,
             allowInsecureHttp: parsed.BASIS_AUTH_ALLOW_INSECURE_HTTP,
         }),
+        initialAdminEmails: parseEmailList(parsed.INITIAL_ADMIN_EMAILS),
         storage: Object.freeze({
             root: parsed.STORAGE_ROOT,
             maxUploadBytes: parsed.MAX_UPLOAD_BYTES,

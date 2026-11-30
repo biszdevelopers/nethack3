@@ -56,6 +56,9 @@ export const submissions = pgTable(
     },
     (table) => [
         uniqueIndex("submissions_project_unique").on(table.projectId),
+        uniqueIndex("submissions_team_unique")
+            .on(table.teamId)
+            .where(sql`${table.teamId} is not null`),
         unique("submissions_id_org_unique").on(table.id, table.organizationId),
         index("submissions_org_edition_status_idx").on(
             table.organizationId,

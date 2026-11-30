@@ -47,6 +47,20 @@ export class JudgingRules {
         }
     }
 
+    static assertCanOpen(status: JudgeAssignmentStatus): void {
+        if (status === "conflict_declared") {
+            throw new ConflictError(
+                "You declared a conflict for this assignment, so it is no longer available to you.",
+            );
+        }
+    }
+
+    static assertJudgingOpen(open: boolean): void {
+        if (!open) {
+            throw new ConflictError("Judging is closed for this competition edition.");
+        }
+    }
+
     static assertEditionWritable(status: CompetitionEditionStatus): void {
         if (status === "paused") {
             throw new ConflictError("This competition edition is paused, so judging is read-only.");
@@ -64,7 +78,11 @@ export class JudgingRules {
         }
     }
 
-    static assertScoresComplete(
+    /**
+     * Drafts validate only the scores that were entered: criterion identity,
+     * whole-number bounds, and no duplicates. Completeness is submission-only.
+     */
+    static assertDraftScores(
         criteria: readonly ScorableCriterion[],
         scores: readonly SubmittedScore[],
     ): void {
@@ -94,6 +112,14 @@ export class JudgingRules {
                 );
             }
         }
+    }
+
+    static assertScoresComplete(
+        criteria: readonly ScorableCriterion[],
+        scores: readonly SubmittedScore[],
+    ): void {
+        JudgingRules.assertDraftScores(criteria, scores);
+        const seen = new Set(scores.map((submitted) => submitted.criterionId));
         for (const criterion of criteria) {
             if (!seen.has(criterion.id)) {
                 throw new ValidationError("Every rubric criterion must be scored.");

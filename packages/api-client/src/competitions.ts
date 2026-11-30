@@ -54,6 +54,13 @@ export class CompetitionsApi {
         this.client = client;
     }
 
+    async deleteSeries(organizationId: string, seriesId: string): Promise<void> {
+        await this.client.request(
+            "DELETE",
+            `/api/v1/organizations/${organizationId}/competitions/${seriesId}`,
+        );
+    }
+
     async listSeries(organizationId: string): Promise<ListResponse<CompetitionSeries>> {
         return this.client.request("GET", `/api/v1/organizations/${organizationId}/competitions`, {
             schema: seriesListSchema,

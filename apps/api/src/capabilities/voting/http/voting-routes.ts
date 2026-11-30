@@ -4,6 +4,7 @@ import {
     castBallotRequestSchema,
     createVotingRoundRequestSchema,
     listResponseSchema,
+    updateVotingRoundRequestSchema,
     voteResultSchema,
     votableSubmissionSchema,
     votingRoundSchema,
@@ -81,6 +82,67 @@ export async function registerVotingRoutes(
                 request.ip,
             );
             return reply.status(201).send(round);
+        },
+    );
+
+    app.patch(
+        "/api/v1/voting-rounds/:roundId",
+        {
+            schema: {
+                params: roundParams,
+                body: updateVotingRoundRequestSchema,
+                response: { 200: votingRoundSchema },
+            },
+        },
+        async (request) => {
+            const auth = await guard.require(request);
+            const access = await guard.requireOrganization(request, auth);
+            guard.requireOrganizer(access);
+            return service.updateRound(
+                auth,
+                access.organizationId,
+                request.params.roundId,
+                request.body,
+                request.ip,
+            );
+        },
+    );
+
+    app.post(
+        "/api/v1/voting-rounds/:roundId/reopen",
+        {
+            schema: {
+                params: roundParams,
+                response: { 200: votingRoundSchema },
+            },
+        },
+        async (request) => {
+            const auth = await guard.require(request);
+            const access = await guard.requireOrganization(request, auth);
+            guard.requireOrganizer(access);
+            return service.reopenRound(
+                auth,
+                access.organizationId,
+                request.params.roundId,
+                request.ip,
+            );
+        },
+    );
+
+    app.delete(
+        "/api/v1/voting-rounds/:roundId",
+        { schema: { params: roundParams } },
+        async (request, reply) => {
+            const auth = await guard.require(request);
+            const access = await guard.requireOrganization(request, auth);
+            guard.requireOrganizer(access);
+            await service.deleteRound(
+                auth,
+                access.organizationId,
+                request.params.roundId,
+                request.ip,
+            );
+            return reply.status(204).send();
         },
     );
 

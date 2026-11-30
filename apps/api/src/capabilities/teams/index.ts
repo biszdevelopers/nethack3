@@ -135,6 +135,15 @@ export const teamsCapability: CapabilityDefinition = {
             async deleteTeam(actor, organizationId, editionId, teamId) {
                 await service.deleteTeam(actor, organizationId, editionId, teamId);
             },
+            async forceDeleteTeam(actor, organizationId, teamId) {
+                await service.forceDeleteTeam(actor, organizationId, teamId);
+            },
+            async forceDeleteTeams(actor, organizationId, editionId, teamIds) {
+                await service.forceDeleteTeams(actor, organizationId, editionId, teamIds);
+            },
+            async overrideTeamStatus(actor, organizationId, teamId, status, reason) {
+                await service.overrideTeamStatus(actor, organizationId, teamId, status, reason);
+            },
         };
 
         return {

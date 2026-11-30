@@ -187,6 +187,8 @@ export const publicResultsSchema = z.object({
     // Snapshots published before visibility flags existed exposed ranks and scores.
     showScores: z.boolean().default(true),
     showRanking: z.boolean().default(true),
+    // Snapshots published before the curve label existed used the default curve.
+    scoreCurveLabel: z.string().default("Default"),
     judgingEntries: z.array(publicResultEntrySchema),
     votingRounds: z.array(publicVotingRoundSchema),
     peopleChoice: publicPeopleChoiceSchema.nullable(),
@@ -232,9 +234,17 @@ export const myResultsPastEntrySchema = z.object({
     editionSlug: z.string(),
     teamId: idSchema,
     teamName: z.string(),
+    divisionName: z.string().nullable(),
+    /** Display score, kept for older clients. */
     score: z.number().nullable(),
+    /** The judges' original average before any presentation curve. */
+    averageScore: z.number().nullable(),
+    displayScore: z.number().nullable(),
+    scoreCurveLabel: z.string(),
     rank: z.number().int().positive().nullable(),
     feedback: z.array(myResultsFeedbackSchema),
+    feedbackWithheld: z.boolean(),
+    feedbackThreshold: z.number().int().positive(),
     awards: z.array(publicTeamAwardSchema),
     publishedAt: isoDateTimeSchema,
 });
@@ -248,9 +258,17 @@ export const myResultsSchema = z.object({
         .object({
             teamId: idSchema,
             teamName: z.string(),
+            divisionName: z.string().nullable(),
+            /** Display score, kept for older clients. */
             score: z.number().nullable(),
+            /** The judges' original average before any presentation curve. */
+            averageScore: z.number().nullable(),
+            displayScore: z.number().nullable(),
+            scoreCurveLabel: z.string(),
             rank: z.number().int().positive().nullable(),
             feedback: z.array(myResultsFeedbackSchema),
+            feedbackWithheld: z.boolean(),
+            feedbackThreshold: z.number().int().positive(),
             awards: z.array(publicTeamAwardSchema),
         })
         .nullable(),

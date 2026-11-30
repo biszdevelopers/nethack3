@@ -85,7 +85,6 @@ function invitation(): InvitationWithTeam {
         editionId,
         captainUserId: "88888888-8888-4888-8888-888888888888",
         teamStatus: "forming",
-        maxMembers: 4,
     };
 }
 

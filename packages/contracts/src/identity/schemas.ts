@@ -7,15 +7,15 @@ import {
     userSchema,
 } from "../common/schemas.js";
 
-export const PROFILE_THEME_MAX_BYTES = 1024 * 1024;
-const PROFILE_THEME_MAX_DATA_URL_LENGTH = 1_400_000;
+export const PROFILE_THEME_MAX_BYTES = 7 * 1024 * 1024;
+const PROFILE_THEME_MAX_DATA_URL_LENGTH = 10_000_000;
 
 export const profileThemeSchema = z
     .string()
     .max(PROFILE_THEME_MAX_DATA_URL_LENGTH)
     .regex(
-        /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/,
-        "Use a PNG, JPEG, or WebP image.",
+        /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/,
+        "Use a PNG, JPEG, GIF, or WebP image.",
     );
 
 export const loginRedirectSchema = z.object({

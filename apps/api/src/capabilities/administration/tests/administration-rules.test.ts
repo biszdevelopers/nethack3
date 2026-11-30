@@ -40,3 +40,51 @@ describe("AdministrationRules submission guards", () => {
         expect(() => AdministrationRules.assertResultsNotPublished(false)).not.toThrow();
     });
 });
+
+describe("AdministrationRules edition deletion guards", () => {
+    const empty = {
+        status: "draft",
+        teams: 0,
+        registrations: 0,
+        submissions: 0,
+        resultsPublished: false,
+        awards: 0,
+    } as const;
+
+    it.each([
+        "draft",
+        "published",
+        "registration_open",
+        "registration_closed",
+        "completed",
+        "archived",
+    ] as const)("allows an empty %s edition", (status) => {
+        expect(() =>
+            AdministrationRules.assertEditionIsDeletable({ ...empty, status }),
+        ).not.toThrow();
+    });
+
+    it.each(["active", "judging", "voting", "paused"] as const)(
+        "refuses a %s edition",
+        (status) => {
+            expect(() =>
+                AdministrationRules.assertEditionIsDeletable({ ...empty, status }),
+            ).toThrow(ConflictError);
+        },
+    );
+
+    it("lists every blocker in one conflict", () => {
+        expect(() =>
+            AdministrationRules.assertEditionIsDeletable({
+                status: "active",
+                teams: 2,
+                registrations: 1,
+                submissions: 3,
+                resultsPublished: true,
+                awards: 1,
+            }),
+        ).toThrow(
+            "The edition cannot be deleted: the edition is active; 2 teams; 1 registration; 3 submissions; published results; 1 award.",
+        );
+    });
+});

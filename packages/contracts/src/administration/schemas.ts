@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
     emailSchema,
+    httpUrlSchema,
     idSchema,
     isoDateTimeSchema,
     membershipStatusSchema,
@@ -63,6 +64,7 @@ export const auditQuerySchema = z.object({
     action: z.string().max(120).optional(),
     entityType: z.string().max(80).optional(),
     actorUserId: z.uuid().optional(),
+    editionId: z.uuid().optional(),
 });
 
 export const administrationAuditQuerySchema = auditQuerySchema.extend({
@@ -98,6 +100,7 @@ export type UpdateAdministrationUserRequest = z.infer<typeof updateAdministratio
 export const administrationTeamMemberSchema = z.object({
     userId: idSchema,
     displayName: z.string(),
+    email: emailSchema.nullable(),
     role: teamRoleSchema,
     joinedAt: isoDateTimeSchema,
 });
@@ -138,6 +141,76 @@ export const updateAdministrationTeamRequestSchema = z
     })
     .strict();
 export type UpdateAdministrationTeamRequest = z.infer<typeof updateAdministrationTeamRequestSchema>;
+
+export const deleteAdministrationTeamsRequestSchema = z
+    .object({
+        teamIds: z.array(idSchema).min(1).max(100),
+    })
+    .strict();
+export type DeleteAdministrationTeamsRequest = z.infer<
+    typeof deleteAdministrationTeamsRequestSchema
+>;
+
+export const platformUserMembershipSchema = z.object({
+    organizationId: idSchema,
+    organizationName: z.string(),
+    organizationSlug: z.string(),
+    role: organizationRoleSchema,
+    status: z.enum(["pending", "active", "suspended", "removed"]),
+});
+export type PlatformUserMembership = z.infer<typeof platformUserMembershipSchema>;
+
+export const platformUserTeamSchema = z.object({
+    teamId: idSchema,
+    teamName: z.string(),
+    editionId: idSchema,
+    editionName: z.string(),
+    editionSlug: z.string(),
+    joinedAt: isoDateTimeSchema,
+    leftAt: isoDateTimeSchema.nullable(),
+});
+export type PlatformUserTeam = z.infer<typeof platformUserTeamSchema>;
+
+export const platformUserSchema = z.object({
+    userId: idSchema,
+    displayName: z.string(),
+    email: emailSchema.nullable(),
+    avatarUrl: httpUrlSchema.nullable(),
+    status: z.enum(["active", "disabled"]),
+    isGlobalAdministrator: z.boolean(),
+    memberships: z.array(platformUserMembershipSchema),
+    teams: z.array(platformUserTeamSchema),
+    createdAt: isoDateTimeSchema,
+});
+export type PlatformUser = z.infer<typeof platformUserSchema>;
+
+export const platformUserListQuerySchema = z.object({
+    query: z.string().trim().max(120).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+export type PlatformUserListQuery = z.infer<typeof platformUserListQuerySchema>;
+
+export const bulkDeleteAdministrationUsersRequestSchema = z
+    .object({
+        userIds: z.array(idSchema).min(1).max(50),
+    })
+    .strict();
+export type BulkDeleteAdministrationUsersRequest = z.infer<
+    typeof bulkDeleteAdministrationUsersRequestSchema
+>;
+
+export const bulkDeleteAdministrationUsersResultSchema = z.object({
+    deleted: z.array(idSchema),
+    blocked: z.array(
+        z.object({
+            userId: idSchema,
+            reason: z.string(),
+        }),
+    ),
+});
+export type BulkDeleteAdministrationUsersResult = z.infer<
+    typeof bulkDeleteAdministrationUsersResultSchema
+>;
 
 /**
  * Reopening moves a submitted submission back to an editable status. Draft is

@@ -15,7 +15,7 @@ describe("login route rate limiting", () => {
     it("returns 429 after the per-route login burst is exceeded", async () => {
         const statuses: number[] = [];
         let configuredLimit: string | undefined;
-        for (let attempt = 0; attempt < 25; attempt += 1) {
+        for (let attempt = 0; attempt < 70; attempt += 1) {
             const response = await harness.runtime.app.inject({
                 method: "GET",
                 url: "/api/v1/auth/login",
@@ -28,8 +28,8 @@ describe("login route rate limiting", () => {
                 break;
             }
         }
-        expect(configuredLimit).toBe("20");
+        expect(configuredLimit).toBe("60");
         expect(statuses).toContain(429);
-        expect(statuses.filter((status) => status === 302).length).toBeLessThan(25);
+        expect(statuses.filter((status) => status === 302).length).toBeLessThan(70);
     });
 });

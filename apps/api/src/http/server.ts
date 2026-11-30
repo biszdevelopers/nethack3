@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
@@ -141,7 +141,17 @@ export async function configureServer(
         max: config.rateLimit.max,
         timeWindow: config.rateLimit.windowMs,
         hook: "onRequest",
-        keyGenerator: (request) => request.ip,
+        keyGenerator: (request) => {
+            const authorization = request.headers.authorization;
+            if (typeof authorization === "string" && authorization.startsWith("Bearer ")) {
+                return `bearer:${createHash("sha256").update(authorization).digest("hex")}`;
+            }
+            const sessionCookie = request.cookies[config.session.cookieName];
+            if (typeof sessionCookie === "string" && sessionCookie.length > 0) {
+                return `session:${createHash("sha256").update(sessionCookie).digest("hex")}`;
+            }
+            return `ip:${request.ip}`;
+        },
         allowList: [],
         errorResponseBuilder: (request, context) => ({
             statusCode: 429,

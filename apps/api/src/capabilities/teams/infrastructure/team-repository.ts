@@ -34,6 +34,7 @@ export interface TeamWithMemberCount extends TeamRow {
 export interface TeamMemberRow {
     readonly userId: string;
     readonly displayName: string;
+    readonly email: string | null;
     readonly avatarUrl: string | null;
     readonly role: TeamRole;
     readonly joinedAt: Date;
@@ -69,7 +70,6 @@ export interface InvitationWithTeam extends TeamInvitationRow {
     readonly editionId: string;
     readonly captainUserId: string;
     readonly teamStatus: TeamStatus;
-    readonly maxMembers: number;
 }
 
 export interface MyInvitationRow {
@@ -114,7 +114,6 @@ const invitationSelection = {
     editionId: teams.editionId,
     captainUserId: teams.captainUserId,
     teamStatus: teams.status,
-    maxMembers: teams.maxMembers,
 } as const;
 
 export class TeamRepository {
@@ -271,6 +270,7 @@ export class TeamRepository {
             .select({
                 userId: teamMembers.userId,
                 displayName: users.displayName,
+                email: users.email,
                 avatarUrl: users.avatarUrl,
                 role: teamMembers.role,
                 joinedAt: teamMembers.joinedAt,
@@ -294,6 +294,7 @@ export class TeamRepository {
                 teamId: teamMembers.teamId,
                 userId: teamMembers.userId,
                 displayName: users.displayName,
+                email: users.email,
                 avatarUrl: users.avatarUrl,
                 role: teamMembers.role,
                 joinedAt: teamMembers.joinedAt,
@@ -348,6 +349,7 @@ export class TeamRepository {
             .select({
                 userId: teamMembers.userId,
                 displayName: users.displayName,
+                email: users.email,
                 avatarUrl: users.avatarUrl,
                 role: teamMembers.role,
                 joinedAt: teamMembers.joinedAt,

@@ -188,7 +188,8 @@ describe("SubmissionService project lock", () => {
         const input: CreateSubmissionVersionRequest = {
             title: "First version",
             summary: "First submitted version.",
-            descriptionMarkdown: "",
+            descriptionMarkdown:
+                "A submitted description that comfortably passes thirty characters.",
             repositoryUrl: null,
             demoUrl: null,
             submit: true,
@@ -269,7 +270,8 @@ describe("SubmissionService project lock", () => {
                 {
                     title: "First version",
                     summary: "First submitted version.",
-                    descriptionMarkdown: "",
+                    descriptionMarkdown:
+                        "A submitted description that comfortably passes thirty characters.",
                     repositoryUrl: null,
                     demoUrl: null,
                     submit: true,

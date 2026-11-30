@@ -403,6 +403,23 @@ export class CompetitionRepository {
         return rows[0] ?? null;
     }
 
+    async deleteEdition(
+        session: DatabaseSession,
+        organizationId: string,
+        editionId: string,
+    ): Promise<boolean> {
+        const rows = await session.db
+            .delete(competitionEditions)
+            .where(
+                and(
+                    eq(competitionEditions.organizationId, organizationId),
+                    eq(competitionEditions.id, editionId),
+                ),
+            )
+            .returning({ id: competitionEditions.id });
+        return rows.length > 0;
+    }
+
     async countRegistrations(
         db: DatabaseExecutor,
         organizationId: string,

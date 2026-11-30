@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConflictError } from "../../../core/errors.js";
+import { ConflictError, ValidationError } from "../../../core/errors.js";
 import { SubmissionRules, type EditionSubmissionWindow } from "../domain/submission-rules.js";
 
 const openWindow: EditionSubmissionWindow = {
@@ -82,18 +82,35 @@ describe("SubmissionRules submission window", () => {
     });
 
     it("rejects editions that are not accepting submissions", () => {
+        for (const status of ["draft", "judging", "voting"] as const) {
+            expect(() =>
+                SubmissionRules.assertSubmissionWindow(
+                    { ...openWindow, status },
+                    new Date("2026-02-10T12:00:00.000Z"),
+                ),
+            ).toThrow(ConflictError);
+        }
+    });
+});
+
+describe("SubmissionRules submitted description", () => {
+    it("requires 30 trimmed characters when submitting", () => {
         expect(() =>
-            SubmissionRules.assertSubmissionWindow(
-                { ...openWindow, status: "draft" },
-                new Date("2026-02-10T12:00:00.000Z"),
-            ),
-        ).toThrow(ConflictError);
+            SubmissionRules.assertSubmissionDescription("A short description.", true),
+        ).toThrow(ValidationError);
+        expect(() => SubmissionRules.assertSubmissionDescription(" ".repeat(40), true)).toThrow(
+            ValidationError,
+        );
         expect(() =>
-            SubmissionRules.assertSubmissionWindow(
-                { ...openWindow, status: "voting" },
-                new Date("2026-02-10T12:00:00.000Z"),
+            SubmissionRules.assertSubmissionDescription(
+                "A description that is comfortably longer than thirty characters.",
+                true,
             ),
-        ).toThrow(ConflictError);
+        ).not.toThrow();
+    });
+
+    it("allows an empty description for drafts", () => {
+        expect(() => SubmissionRules.assertSubmissionDescription("", false)).not.toThrow();
     });
 });
 

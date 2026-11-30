@@ -11,7 +11,7 @@ All routes require authentication (`AuthGuard`). Except for invitation acceptanc
 | Method | Path | Access | Response |
 | --- | --- | --- | --- |
 | GET | `/api/v1/competitions/:editionId/teams` | active organization member | `listResponseSchema(teamSchema)` |
-| POST | `/api/v1/competitions/:editionId/teams` | approved participant, no team in edition, registration open | `teamSchema` (201) |
+| POST | `/api/v1/competitions/:editionId/teams` | approved participant, no team in edition, submission window open | `teamSchema` (201) |
 | GET | `/api/v1/teams/:teamId` | active organization member | `teamDetailSchema` |
 | PATCH | `/api/v1/teams/:teamId` | captain or owner/organizer | `teamDetailSchema` |
 | POST | `/api/v1/teams/:teamId/invitations` | captain only | `teamInvitationCreatedSchema` (201) |
@@ -33,16 +33,19 @@ Invitation routes also require `x-nethack-organization-id`, because `team_invita
 ## Rules
 
 - One team per participant per edition. Creation and acceptance lock the participant's `registrations` row (`SELECT ... FOR UPDATE`) and re-check `team_members` joined to `teams` inside the transaction. `participants.team_id` is kept in sync through the participants contract.
+- Teams, their projects, and their submissions share one window: the edition status must be `published`, `registration_open`, `registration_closed`, or `active` and the current time must fall inside `startsAt`/`endsAt` when those are set. Creating, updating, inviting, accepting an invitation, removing a member, leaving, disbanding, and transferring captaincy all require the window to be open. Reopening a submission clears its lock but does not move the window.
 - Only the `participant` organization role may create or join a team. Judges, organizers, and owners are refused with `409 conflict` before any team write; they may still administer teams through the captain/organizer routes. The role is read through `organizations.v1`.
-- Division team-size limits override edition limits per field. The resolved maximum is stored on the team (`max_members`) at creation and when the division changes. `status: "ready"` requires the resolved minimum and maximum.
+- Team size is resolved live from the edition and division (`TeamRules.limits`) on every create, update, invite, and acceptance. Division limits override edition limits per field. The resolved maximum is stored on the team (`max_members`) for display, but enforcement never trusts the stored value. `status: "ready"` requires the resolved minimum and maximum.
 - Team statuses are `forming`, `ready`, `withdrawn`, `disqualified`, `no_show`, and `disbanded`. Only `forming` and `ready` can change status; the other values are terminal. `disqualified` and `no_show` are organizer-only. A terminal status requires a trimmed reason of 5 to 500 characters, stored in `teams.status_reason` and returned as `statusReason`; returning to `forming` or `ready` clears it. Inactive teams reject updates, invitations, invitation acceptance, captain transfers, and readiness, while members may still leave.
 - Captaincy is always a team membership. Transfers update `teams.captain_user_id` and both `team_members.role` rows in one transaction. A captain with other members cannot leave until captaincy is transferred; a solo captain leaves by disbanding.
 - Invitations use a 32-byte random token; only its SHA-256 hash is stored. Tokens expire after 7 days. The raw token and relative `/invitations?token=...` link are returned once when an invitation is created and again when the captain rotates the link for a pending invitation.
-- Pending, unexpired invitations reserve roster seats: creating an invitation requires `members + pending invitations < maxMembers`. Expired invitations are reported and treated as expired; they cannot be accepted, declined, revoked, or have their link rotated. Re-inviting the same email reuses the existing row with a fresh token and expiry.
+- Pending, unexpired invitations reserve roster seats: creating an invitation requires `members + pending invitations < the live resolved maximum`. Expired invitations are reported and treated as expired; they cannot be accepted, declined, revoked, or have their link rotated. Re-inviting the same email reuses the existing row with a fresh token and expiry.
 - Disbanding keeps the team row and history: the status becomes `disbanded`, pending invitations are revoked, every member row is removed, and participants are detached. A team with any submission cannot be disbanded.
 - PostgreSQL unique violations (`23505`) are mapped to `ConflictError` (team name, duplicate invitation, duplicate membership).
 - Members list is visible to team members and owners/organizers. Invitations are visible only to the captain and owners/organizers. Member emails are never returned by the team list.
 - Administration operations assume the caller is already an owner/organizer. A team with members cannot be deleted; the team row is locked, member rows are counted, and deletion refuses instead of removing members. Callers must also confirm through `submissions.v1` that the team has no submission.
+- `forceDeleteTeam` and `forceDeleteTeams` remove a team regardless of members or submissions. Member and invitation rows cascade with the team; submissions, projects, and participants keep their history with `teamId` cleared by the foreign key. A missing team or a team outside the addressed edition is a `404`.
+- `overrideTeamStatus` lets an organizer repair a mistaken status: every transition is allowed except into or out of `disbanded`, which stays terminal. The override is audited as `team.status.overridden` with the previous and next status.
 
 ## Domain events
 
@@ -55,6 +58,6 @@ Every mutation writes an `audit_logs` row with `entity_type = "team"` and `entit
 
 ## Contract
 
-`TeamsContract` (`teams.v1`) exposes `getTeam`, `listEditionTeams`, `listEditionTeamsWithMembers`, `isTeamMember`, `hasActiveTeamMembership`, `getTeamForUser`, `countTeams`, `updateTeamStatus`, and `deleteTeam`. Each opens its own organization-scoped transaction and reports `memberCount` from `team_members`; team summaries include `statusReason`. `hasActiveTeamMembership` reports any un-ended team membership in the organization across editions.
+`TeamsContract` (`teams.v1`) exposes `getTeam`, `listEditionTeams`, `listEditionTeamsWithMembers`, `isTeamMember`, `hasActiveTeamMembership`, `getTeamForUser`, `countTeams`, `updateTeamStatus`, `deleteTeam`, `forceDeleteTeam`, `forceDeleteTeams`, and `overrideTeamStatus`. It also exports `submissionWindowState`, the shared window rule used by the teams, projects, and submissions capabilities. Each method opens its own organization-scoped transaction and reports `memberCount` from `team_members`; team summaries include `statusReason`. `hasActiveTeamMembership` reports any un-ended team membership in the organization across editions.
 
-Administration methods (`updateTeamStatus`, `deleteTeam`) take a `{ userId, ip }` actor and assume authorization was already established. `updateTeamStatus` also takes the status reason and rejects terminal statuses without a valid one. Both enforce organization and edition scope, audit as `team.updated` / `team.deleted`, and never expose invitation tokens.
+Administration methods (`updateTeamStatus`, `deleteTeam`, `forceDeleteTeam`, `forceDeleteTeams`, `overrideTeamStatus`) take a `{ userId, ip }` actor and assume authorization was already established. `updateTeamStatus` and `overrideTeamStatus` take the status reason and reject terminal statuses without a valid one. All enforce organization scope (and edition scope where applicable), audit with the actor, and never expose invitation tokens.

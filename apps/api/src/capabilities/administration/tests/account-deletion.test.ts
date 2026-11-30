@@ -21,6 +21,7 @@ import {
     votes,
 } from "../../../infrastructure/database/schema/index.js";
 import type { OrganizationsContract } from "../../organizations/contracts.js";
+import type { TeamsContract } from "../../teams/contracts.js";
 import { AdministrationService } from "../application/administration-service.js";
 import { AdministrationRules, type UserDeletionBlockers } from "../domain/administration-rules.js";
 import {
@@ -153,6 +154,7 @@ function harness(
         audit,
         new FixedClock(new Date("2026-01-02T00:00:00.000Z")),
         {} as unknown as OrganizationsContract,
+        {} as unknown as TeamsContract,
     );
     return { service, calls, audits, deleteCalls, transactionCalls };
 }

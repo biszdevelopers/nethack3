@@ -5,10 +5,15 @@ import {
     administrationTeamSchema,
     administrationUserSchema,
     auditLogSchema,
+    bulkDeleteAdministrationUsersRequestSchema,
+    bulkDeleteAdministrationUsersResultSchema,
+    deleteAdministrationTeamsRequestSchema,
     globalAdministrationAuditQuerySchema,
     globalAdministratorSchema,
     grantGlobalAdministratorRequestSchema,
     listResponseSchema,
+    platformUserListQuerySchema,
+    platformUserSchema,
     reopenAdministrationSubmissionRequestSchema,
     reportSummarySchema,
     revokeGlobalAdministratorRequestSchema,
@@ -19,6 +24,7 @@ import { AuthGuard } from "../../../http/guards.js";
 import { decodeCursor, parseLimit, responsePage } from "../../../http/pagination.js";
 import type { NethackServer } from "../../../http/types.js";
 import type { CapabilityContext } from "../../../core/capability.js";
+import { NotFoundError } from "../../../core/errors.js";
 import type { AdministrationService } from "../application/administration-service.js";
 import type { EditionAdministrationService } from "../application/edition-administration-service.js";
 import type { PreflightService } from "../application/preflight-service.js";
@@ -88,6 +94,59 @@ export async function registerAdministrationRoutes(
         },
     );
 
+    app.get(
+        "/api/v1/admin/users",
+        {
+            schema: {
+                querystring: platformUserListQuerySchema,
+                response: { 200: listResponseSchema(platformUserSchema) },
+            },
+        },
+        async (request) => {
+            const auth = await guard.require(request);
+            guard.requireGlobalAdministrator(auth);
+            const items = await service.listPlatformUsers(
+                request.query.query ?? null,
+                request.query.limit,
+            );
+            return { items: [...items], nextCursor: null };
+        },
+    );
+
+    app.get(
+        "/api/v1/admin/users/:userId",
+        {
+            schema: {
+                params: userParams,
+                response: { 200: platformUserSchema },
+            },
+        },
+        async (request) => {
+            const auth = await guard.require(request);
+            guard.requireGlobalAdministrator(auth);
+            const user = await service.getPlatformUser(request.params.userId);
+            if (user === null) {
+                throw new NotFoundError("The user account was not found.");
+            }
+            return user;
+        },
+    );
+
+    app.delete(
+        "/api/v1/admin/users",
+        {
+            schema: {
+                body: bulkDeleteAdministrationUsersRequestSchema,
+                response: { 200: bulkDeleteAdministrationUsersResultSchema },
+            },
+        },
+        async (request) => {
+            const auth = await guard.require(request);
+            guard.requireGlobalAdministrator(auth);
+            return service.deleteUsers(auth, request.body.userIds, request.ip);
+        },
+    );
+
     app.delete(
         "/api/v1/admin/users/:userId",
         { schema: { params: userParams } },
@@ -119,6 +178,7 @@ export async function registerAdministrationRoutes(
                 action: request.query.action ?? null,
                 entityType: request.query.entityType ?? null,
                 actorUserId: request.query.actorUserId ?? null,
+                editionId: request.query.editionId ?? null,
             });
             return responsePage(rows, limit, (row) => ({
                 createdAt: new Date(row.createdAt),
@@ -147,6 +207,7 @@ export async function registerAdministrationRoutes(
                 action: request.query.action ?? null,
                 entityType: request.query.entityType ?? null,
                 actorUserId: request.query.actorUserId ?? null,
+                editionId: request.query.editionId ?? null,
             });
             return responsePage(rows, limit, (row) => ({
                 createdAt: new Date(row.createdAt),
@@ -223,6 +284,23 @@ export async function registerAdministrationRoutes(
         },
     );
 
+    app.delete(
+        "/api/v1/administration/editions/:editionId",
+        { schema: { params: editionParams } },
+        async (request, reply) => {
+            const auth = await guard.require(request);
+            const access = await guard.requireOrganization(request, auth);
+            guard.requireOrganizer(access);
+            await editions.deleteEdition(
+                auth,
+                access.organizationId,
+                request.params.editionId,
+                request.ip,
+            );
+            return reply.status(204).send();
+        },
+    );
+
     app.get(
         "/api/v1/administration/editions/:editionId/teams",
         {
@@ -277,6 +355,29 @@ export async function registerAdministrationRoutes(
                 access.organizationId,
                 request.params.editionId,
                 request.params.teamId,
+                request.ip,
+            );
+            return reply.status(204).send();
+        },
+    );
+
+    app.delete(
+        "/api/v1/administration/editions/:editionId/teams",
+        {
+            schema: {
+                params: editionParams,
+                body: deleteAdministrationTeamsRequestSchema,
+            },
+        },
+        async (request, reply) => {
+            const auth = await guard.require(request);
+            const access = await guard.requireOrganization(request, auth);
+            guard.requireOrganizer(access);
+            await editions.deleteTeams(
+                auth,
+                access.organizationId,
+                request.params.editionId,
+                request.body.teamIds,
                 request.ip,
             );
             return reply.status(204).send();

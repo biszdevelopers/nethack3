@@ -123,6 +123,7 @@ export class ProjectService {
         if (edition === null) {
             throw new ValidationError("The competition edition was not found.");
         }
+        ProjectRules.assertSubmissionsOpen(edition, this.clock.now());
         const approved = await this.contracts.participants.isApprovedParticipant(
             organizationId,
             input.editionId,
@@ -245,8 +246,23 @@ export class ProjectService {
             throw new ValidationError("Provide at least one field to update.");
         }
         const loaded = await this.load(organizationId, projectId, auth.user.id);
-        ProjectRules.assertCanEdit(loaded.project, auth.user.id, role, loaded.memberRole);
+        const teamMember = await this.isTeamMemberForProject(loaded.project, auth.user.id);
+        ProjectRules.assertCanEdit(
+            loaded.project,
+            auth.user.id,
+            role,
+            loaded.memberRole,
+            teamMember,
+        );
         ProjectRules.assertNotLocked(loaded.project.lockedAt);
+        const edition = await this.contracts.competitions.getEdition(
+            organizationId,
+            loaded.project.editionId,
+        );
+        if (edition === null) {
+            throw new NotFoundError("The competition edition was not found.");
+        }
+        ProjectRules.assertSubmissionsOpen(edition, this.clock.now());
         if (input.teamId !== undefined && input.teamId !== null) {
             await this.assertTeamEligible(
                 organizationId,
@@ -273,7 +289,7 @@ export class ProjectService {
                     projectId,
                     auth.user.id,
                 );
-                ProjectRules.assertCanEdit(current, auth.user.id, role, memberRole);
+                ProjectRules.assertCanEdit(current, auth.user.id, role, memberRole, teamMember);
                 ProjectRules.assertNotLocked(current.lockedAt);
                 const row = await this.repository.update(session, organizationId, projectId, {
                     ...(input.title === undefined ? {} : { title: input.title }),
@@ -618,6 +634,16 @@ export class ProjectService {
             );
             return { project, memberRole };
         });
+    }
+
+    private async isTeamMemberForProject(
+        project: { readonly organizationId: string; readonly teamId: string | null },
+        userId: string,
+    ): Promise<boolean> {
+        if (project.teamId === null) {
+            return false;
+        }
+        return this.contracts.teams.isTeamMember(project.organizationId, project.teamId, userId);
     }
 
     private async assertTeamEligible(

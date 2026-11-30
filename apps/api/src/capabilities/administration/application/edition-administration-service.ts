@@ -6,9 +6,12 @@ import type {
     TeamStatus,
 } from "@nethack/contracts";
 import type { AuthContext } from "../../../authentication/types.js";
-import { ConflictError, NotFoundError } from "../../../core/errors.js";
+import { NotFoundError } from "../../../core/errors.js";
+import type { AuditLogger } from "../../../infrastructure/audit/audit-logger.js";
+import type { DatabaseConnection } from "../../../infrastructure/database/client.js";
 import type { CompetitionsContract } from "../../competitions/contracts.js";
 import type { JudgingContract } from "../../judging/contracts.js";
+import type { ParticipantsContract } from "../../participants/contracts.js";
 import type { ProjectsContract } from "../../projects/contracts.js";
 import type { RecognitionContract } from "../../recognition/contracts.js";
 import type { SubmissionSummary, SubmissionsContract } from "../../submissions/contracts.js";
@@ -18,19 +21,30 @@ import { AdministrationRules } from "../domain/administration-rules.js";
 import { standingsCsv, type StandingRow } from "./standings-csv.js";
 
 export interface EditionAdministrationSources {
-    readonly editions: Pick<CompetitionsContract, "getEdition" | "listDivisions">;
+    readonly editions: Pick<CompetitionsContract, "getEdition" | "listDivisions" | "deleteEdition">;
     readonly teams: Pick<
         TeamsContract,
-        "listEditionTeams" | "listEditionTeamsWithMembers" | "updateTeamStatus" | "deleteTeam"
+        | "countTeams"
+        | "listEditionTeams"
+        | "listEditionTeamsWithMembers"
+        | "getTeam"
+        | "forceDeleteTeam"
+        | "forceDeleteTeams"
+        | "overrideTeamStatus"
     >;
     readonly submissions: Pick<
         SubmissionsContract,
-        "getSubmission" | "listEditionSubmissions" | "countTeamSubmissions" | "reopenSubmission"
+        | "countSubmissions"
+        | "getSubmission"
+        | "listEditionSubmissions"
+        | "countTeamSubmissions"
+        | "reopenSubmission"
     >;
     readonly judging: Pick<JudgingContract, "listEditionResults">;
     readonly projects: Pick<ProjectsContract, "getProject">;
     readonly recognition: Pick<RecognitionContract, "getPublishedResults" | "listTeamAwardNames">;
     readonly voting: Pick<VotingContract, "removeSubmissionVotes">;
+    readonly participants: Pick<ParticipantsContract, "countRegistrations">;
 }
 
 /**
@@ -40,9 +54,66 @@ export interface EditionAdministrationSources {
  */
 export class EditionAdministrationService {
     private readonly sources: EditionAdministrationSources;
+    private readonly database: DatabaseConnection;
+    private readonly audit: AuditLogger;
 
-    constructor(sources: EditionAdministrationSources) {
+    constructor(
+        sources: EditionAdministrationSources,
+        database: DatabaseConnection,
+        audit: AuditLogger,
+    ) {
         this.sources = sources;
+        this.database = database;
+        this.audit = audit;
+    }
+
+    /**
+     * Deletes an edition that never ran and holds no history. Every blocker is
+     * gathered before the delete so one response explains all of them. The
+     * deletion itself is owned by `competitions.v1`, which cascades divisions,
+     * milestones, rubrics, registrations, teams, projects, submissions, votes,
+     * awards, and results; this operation therefore refuses while any exist.
+     */
+    async deleteEdition(
+        auth: AuthContext,
+        organizationId: string,
+        editionId: string,
+        ip: string | null,
+    ): Promise<void> {
+        const edition = await this.sources.editions.getEdition(organizationId, editionId);
+        if (edition === null) {
+            throw new NotFoundError("The competition edition was not found.");
+        }
+        const [teams, registrations, submissions, published, awardNames] = await Promise.all([
+            this.sources.teams.countTeams(organizationId, editionId),
+            this.sources.participants.countRegistrations(organizationId, editionId),
+            this.sources.submissions.countSubmissions(organizationId, editionId),
+            this.sources.recognition.getPublishedResults(organizationId, editionId),
+            this.sources.recognition.listTeamAwardNames(organizationId, editionId),
+        ]);
+        AdministrationRules.assertEditionIsDeletable({
+            status: edition.status,
+            teams,
+            registrations: registrations.total,
+            submissions,
+            resultsPublished: published !== null,
+            awards: awardNames.length,
+        });
+        const deleted = await this.sources.editions.deleteEdition(organizationId, editionId);
+        if (!deleted) {
+            throw new NotFoundError("The competition edition was not found.");
+        }
+        await this.database.transaction({ organizationId, userId: auth.user.id }, (session) =>
+            this.audit.record(session, {
+                organizationId,
+                actorUserId: auth.user.id,
+                action: "competition.edition.deleted",
+                entityType: "competition_edition",
+                entityId: editionId,
+                metadata: { editionId, name: edition.name, slug: edition.slug },
+                ip,
+            }),
+        );
     }
 
     async listTeams(
@@ -120,10 +191,10 @@ export class EditionAdministrationService {
         reason: string,
         ip: string | null,
     ): Promise<void> {
-        await this.sources.teams.updateTeamStatus(
+        await this.requireTeamInEdition(organizationId, editionId, teamId);
+        await this.sources.teams.overrideTeamStatus(
             { userId: auth.user.id, ip },
             organizationId,
-            editionId,
             teamId,
             status,
             reason,
@@ -137,19 +208,27 @@ export class EditionAdministrationService {
         teamId: string,
         ip: string | null,
     ): Promise<void> {
-        const submissionCount = await this.sources.submissions.countTeamSubmissions(
+        await this.requireTeamInEdition(organizationId, editionId, teamId);
+        await this.sources.teams.forceDeleteTeam(
+            { userId: auth.user.id, ip },
             organizationId,
-            editionId,
             teamId,
         );
-        if (submissionCount > 0) {
-            throw new ConflictError("Remove the team's submission before deleting the team.");
-        }
-        await this.sources.teams.deleteTeam(
+    }
+
+    async deleteTeams(
+        auth: AuthContext,
+        organizationId: string,
+        editionId: string,
+        teamIds: readonly string[],
+        ip: string | null,
+    ): Promise<void> {
+        await this.requireEdition(organizationId, editionId);
+        await this.sources.teams.forceDeleteTeams(
             { userId: auth.user.id, ip },
             organizationId,
             editionId,
-            teamId,
+            [...teamIds],
         );
     }
 
@@ -288,6 +367,17 @@ export class EditionAdministrationService {
             };
         });
         return rows.toSorted(compareStandings);
+    }
+
+    private async requireTeamInEdition(
+        organizationId: string,
+        editionId: string,
+        teamId: string,
+    ): Promise<void> {
+        const team = await this.sources.teams.getTeam(organizationId, teamId);
+        if (team === null || team.editionId !== editionId) {
+            throw new NotFoundError("The team was not found in this edition.");
+        }
     }
 
     private async requireEdition(organizationId: string, editionId: string): Promise<void> {

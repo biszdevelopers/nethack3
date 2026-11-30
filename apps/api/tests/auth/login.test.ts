@@ -3,6 +3,19 @@ import { sha256Hex } from "../../src/authentication/crypto.js";
 import { startHarness, type TestHarness } from "../support/app-harness.js";
 import { queryAsOwner, uniqueEmail } from "../support/test-database.js";
 
+function sessionCookie(setCookie: string | string[] | undefined): string | null {
+    const entries =
+        setCookie === undefined ? [] : Array.isArray(setCookie) ? setCookie : [setCookie];
+    for (const entry of entries) {
+        const pair = entry.split(";")[0] ?? "";
+        const separator = pair.indexOf("=");
+        if (separator > 0 && pair.slice(0, separator) === "__Host-nethack_session") {
+            return pair.slice(separator + 1);
+        }
+    }
+    return null;
+}
+
 describe("Basis Auth discovery and login", () => {
     let harness: TestHarness;
 
@@ -109,7 +122,19 @@ describe("Basis Auth discovery and login", () => {
 
         expect(response.statusCode).toBe(302);
         expect(String(response.headers.location)).toContain("/auth/error?reason=login_expired");
-        expect(response.headers["set-cookie"]).toBeUndefined();
+        expect(sessionCookie(response.headers["set-cookie"])).toBeNull();
+    });
+
+    it("rejects a callback without the login flow cookie", async () => {
+        harness.provider.setNextUser({ email: uniqueEmail("csrf"), name: "CSRF User" });
+        const attempt = await harness.startLogin();
+        const response = await harness.runtime.app.inject({
+            method: "GET",
+            url: `${attempt.callbackUrl.pathname}${attempt.callbackUrl.search}`,
+        });
+        expect(response.statusCode).toBe(302);
+        expect(String(response.headers.location)).toContain("/auth/error?reason=login_failed");
+        expect(sessionCookie(response.headers["set-cookie"])).toBeNull();
     });
 
     it("rejects a reused authorization code without creating a session", async () => {
@@ -119,9 +144,9 @@ describe("Basis Auth discovery and login", () => {
         expect(firstResponse.statusCode).toBe(302);
 
         const setCookie = firstResponse.headers["set-cookie"];
-        const setCookieValue = Array.isArray(setCookie) ? setCookie[0] : setCookie;
-        expect(setCookieValue).toContain("__Host-nethack_session=");
-        const cookiePair = (setCookieValue ?? "").split(";")[0] ?? "";
+        const setCookieValue = sessionCookie(setCookie);
+        expect(setCookieValue).not.toBeNull();
+        const cookiePair = `__Host-nethack_session=${setCookieValue ?? ""}`;
         const sessionResponse = await harness.runtime.app.inject({
             method: "GET",
             url: "/api/v1/auth/session",
@@ -138,7 +163,7 @@ describe("Basis Auth discovery and login", () => {
 
         expect(reused.statusCode).toBe(302);
         expect(String(reused.headers.location)).toContain("/auth/error?reason=login_failed");
-        expect(reused.headers["set-cookie"]).toBeUndefined();
+        expect(sessionCookie(reused.headers["set-cookie"])).toBeNull();
 
         const counts = await queryAsOwner<{ count: string }>(
             "select count(*)::text as count from sessions where user_id = $1",
@@ -159,7 +184,7 @@ describe("Basis Auth discovery and login", () => {
         expect(String(unknownResponse.headers.location)).toContain(
             "/auth/error?reason=login_expired",
         );
-        expect(unknownResponse.headers["set-cookie"]).toBeUndefined();
+        expect(sessionCookie(unknownResponse.headers["set-cookie"])).toBeNull();
 
         const attempt = await harness.startLogin();
         await queryAsOwner(
@@ -172,7 +197,7 @@ describe("Basis Auth discovery and login", () => {
         expect(String(expiredResponse.headers.location)).toContain(
             "/auth/error?reason=login_expired",
         );
-        expect(expiredResponse.headers["set-cookie"]).toBeUndefined();
+        expect(sessionCookie(expiredResponse.headers["set-cookie"])).toBeNull();
     });
 
     it("rejects an ID token whose nonce does not match the transaction", async () => {
@@ -182,7 +207,7 @@ describe("Basis Auth discovery and login", () => {
             const response = await harness.completeLogin(attempt);
             expect(response.statusCode).toBe(302);
             expect(String(response.headers.location)).toContain("/auth/error?reason=login_failed");
-            expect(response.headers["set-cookie"]).toBeUndefined();
+            expect(sessionCookie(response.headers["set-cookie"])).toBeNull();
         } finally {
             harness.provider.setWrongNonce(false);
         }
@@ -198,7 +223,7 @@ describe("Basis Auth discovery and login", () => {
             expect(String(response.headers.location)).toContain(
                 "/auth/error?reason=login_cancelled",
             );
-            expect(response.headers["set-cookie"]).toBeUndefined();
+            expect(sessionCookie(response.headers["set-cookie"])).toBeNull();
         } finally {
             harness.provider.setErrorMode(null);
         }
@@ -214,13 +239,12 @@ describe("Basis Auth discovery and login", () => {
         const response = await harness.runtime.app.inject({
             method: "GET",
             url: `${attempt.callbackUrl.pathname}${attempt.callbackUrl.search}`,
-            headers: { cookie: previous.cookie },
+            headers: { cookie: `${previous.cookie}; ${attempt.flowCookie}` },
         });
         expect(response.statusCode).toBe(302);
-        const setCookie = response.headers["set-cookie"];
-        const header = Array.isArray(setCookie) ? (setCookie[0] ?? "") : (setCookie ?? "");
-        expect(header).toContain("__Host-nethack_session=");
-        const newValue = header.split(";")[0]?.split("=")[1] ?? "";
+        const header = sessionCookie(response.headers["set-cookie"]);
+        expect(header).not.toBeNull();
+        const newValue = header ?? "";
         expect(newValue).not.toBe("");
         expect(newValue).not.toBe(previous.cookieValue);
 

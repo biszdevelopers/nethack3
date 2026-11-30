@@ -16,6 +16,7 @@ import type {
     JudgingHistoryItem,
     JudgingResult,
     JudgingRubric,
+    JudgingSettings,
     OrganizationRole,
     PublicRubric,
     RubricTemplate,
@@ -26,6 +27,7 @@ import type {
     SubmissionStatus,
     TeamFeedbackEntry,
     TeamFeedbackResponse,
+    UpdateJudgingSettingsRequest,
     UpdateRubricRequest,
     UpdateRubricTemplateRequest,
 } from "@nethack/contracts";
@@ -122,6 +124,9 @@ export interface JudgingContracts {
  */
 const NOTIFICATION_DELIVERY_JOB = "notifications.deliver";
 
+const FALLBACK_ASSIGNMENT_NOTE =
+    "Automatic queue entry: no judge assignments were configured for this edition.";
+
 export class JudgingService {
     private readonly database: DatabaseConnection;
     private readonly repository: JudgingRepository;
@@ -196,6 +201,7 @@ export class JudgingService {
                 criteria: rubric.criteria.map((criterion) => ({
                     name: criterion.name,
                     description: criterion.description,
+                    minScore: criterion.minScore,
                     maxScore: criterion.maxScore,
                     weight: criterion.weight,
                 })),
@@ -1227,7 +1233,11 @@ export class JudgingService {
         organizationId: string,
         status: JudgeAssignmentStatus | null,
     ): Promise<readonly JudgeAssignment[]> {
-        this.requireMembership(auth, organizationId);
+        const role = this.requireMembership(auth, organizationId);
+        const fallbackEditions =
+            role === "judge"
+                ? await this.ensureFallbackAssignments(organizationId, auth.user.id)
+                : new Set<string>();
         const views = await this.database.transaction({ organizationId }, async (session) =>
             this.repository.listAssignmentsForJudge(
                 session.db,
@@ -1236,10 +1246,16 @@ export class JudgingService {
                 status,
             ),
         );
-        if (views.length === 0) {
+        const visible = views.filter(
+            (view) =>
+                view.assignment.status !== "conflict_declared" &&
+                (view.assignment.assignedByUserId !== null ||
+                    fallbackEditions.has(view.assignment.editionId)),
+        );
+        if (visible.length === 0) {
             return [];
         }
-        const editionIds = [...new Set(views.map((view) => view.assignment.editionId))];
+        const editionIds = [...new Set(visible.map((view) => view.assignment.editionId))];
         const editions = await Promise.all(
             editionIds.map((editionId) => this.requireEdition(organizationId, editionId)),
         );
@@ -1248,7 +1264,65 @@ export class JudgingService {
                 (edition) => [edition.id, isEditionResultsFrozen(edition.status)] as const,
             ),
         );
-        return this.toAssignments(organizationId, views, frozenByEditionId);
+        return this.toAssignments(organizationId, visible, frozenByEditionId);
+    }
+
+    async getJudgingSettings(
+        auth: AuthContext,
+        organizationId: string,
+        editionId: string,
+    ): Promise<JudgingSettings> {
+        this.assertOrganizer(auth, organizationId);
+        await this.requireEdition(organizationId, editionId);
+        const row = await this.database.transaction({ organizationId }, async (session) =>
+            this.repository.findJudgingSettings(session.db, organizationId, editionId),
+        );
+        return {
+            editionId,
+            open: row === null ? true : row.open,
+            updatedAt: row === null ? null : row.updatedAt.toISOString(),
+            updatedByUserId: row === null ? null : row.updatedByUserId,
+        };
+    }
+
+    async updateJudgingSettings(
+        auth: AuthContext,
+        organizationId: string,
+        editionId: string,
+        input: UpdateJudgingSettingsRequest,
+        ip: string | null,
+    ): Promise<JudgingSettings> {
+        this.assertOrganizer(auth, organizationId);
+        await this.requireEdition(organizationId, editionId);
+        const now = this.clock.now();
+        const row = await this.database.transaction(
+            { organizationId, userId: auth.user.id },
+            async (session) => {
+                const saved = await this.repository.upsertJudgingSettings(session, {
+                    organizationId,
+                    editionId,
+                    open: input.open,
+                    updatedAt: now,
+                    updatedByUserId: auth.user.id,
+                });
+                await this.audit.record(session, {
+                    organizationId,
+                    actorUserId: auth.user.id,
+                    action: "judging.settings.updated",
+                    entityType: "competition_edition",
+                    entityId: editionId,
+                    metadata: { editionId, open: saved.open },
+                    ip,
+                });
+                return saved;
+            },
+        );
+        return {
+            editionId,
+            open: row.open,
+            updatedAt: row.updatedAt.toISOString(),
+            updatedByUserId: row.updatedByUserId,
+        };
     }
 
     async reportFlag(
@@ -1616,6 +1690,9 @@ export class JudgingService {
             throw new NotFoundError("The judging assignment was not found.");
         }
         this.assertCanView(view, auth.user.id, role);
+        if (!JudgingRules.isOrganizer(role)) {
+            JudgingRules.assertCanOpen(view.assignment.status);
+        }
         const loaded = await this.database.transaction({ organizationId }, async (session) => ({
             rubric: await this.repository.findRubric(
                 session.db,
@@ -1759,6 +1836,7 @@ export class JudgingService {
             throw new ForbiddenError("Only the assigned judge may score this assignment.");
         }
         await this.requireWritableEdition(organizationId, existingAssignment.editionId);
+        await this.assertJudgingOpen(organizationId, existingAssignment.editionId);
         const now = this.clock.now();
         return this.database.transaction(
             { organizationId, userId: auth.user.id },
@@ -1776,10 +1854,6 @@ export class JudgingService {
                 }
                 JudgingRules.assertCanEvaluate(assignment.status);
                 JudgingRules.assertBeforeDeadline(assignment.dueAt, now);
-                assertJudgeCommentReady(input.overallComment, {
-                    displayName: auth.user.displayName,
-                    email: auth.user.email,
-                });
                 const rubric = await this.repository.findRubric(
                     session.db,
                     organizationId,
@@ -1789,7 +1863,12 @@ export class JudgingService {
                     throw new NotFoundError("The judging rubric was not found.");
                 }
                 const criteria = scorableCriteria(rubric.criteria);
-                const weighted = JudgingRules.weightedScore(criteria, input.scores);
+                JudgingRules.assertDraftScores(criteria, input.scores);
+                const weighted =
+                    input.scores.length === criteria.length
+                        ? JudgingRules.weightedScore(criteria, input.scores)
+                        : null;
+                const weightedValue = weighted === null ? null : weighted.toFixed(2);
                 const existing = await this.repository.findEvaluation(
                     session.db,
                     organizationId,
@@ -1806,7 +1885,7 @@ export class JudgingService {
                         judgeUserId: auth.user.id,
                         status: "draft",
                         overallComment: input.overallComment,
-                        weightedScore: weighted.toFixed(2),
+                        weightedScore: weightedValue,
                     });
                 } else {
                     const updated = await this.repository.updateEvaluation(
@@ -1816,7 +1895,7 @@ export class JudgingService {
                         {
                             status: "draft",
                             overallComment: input.overallComment,
-                            weightedScore: weighted.toFixed(2),
+                            weightedScore: weightedValue,
                             updatedAt: now,
                         },
                     );
@@ -1877,6 +1956,7 @@ export class JudgingService {
             throw new ForbiddenError("Only the assigned judge may submit this evaluation.");
         }
         await this.requireWritableEdition(organizationId, assignment.editionId);
+        await this.assertJudgingOpen(organizationId, assignment.editionId);
         const submission = await this.requireSubmission(
             organizationId,
             assignment.editionId,
@@ -2028,6 +2108,9 @@ export class JudgingService {
             throw new NotFoundError("The judging assignment was not found.");
         }
         this.assertCanView(loaded.view, auth.user.id, role);
+        if (!JudgingRules.isOrganizer(role)) {
+            JudgingRules.assertCanOpen(loaded.view.assignment.status);
+        }
         const curvePoints =
             loaded.curve === null ? DEFAULT_SCORE_CURVE_POINTS : loaded.curve.points;
         const evaluation =
@@ -2202,6 +2285,21 @@ export class JudgingService {
             );
             return loaded === null ? null : toEvaluation(loaded.evaluation, loaded.scores);
         });
+    }
+
+    async getScoreCurveForOrganization(
+        organizationId: string,
+        editionId: string,
+    ): Promise<ScoreCurveResponse> {
+        await this.requireEdition(organizationId, editionId);
+        const row = await this.database.transaction({ organizationId }, async (session) =>
+            this.repository.findScoreCurve(session.db, organizationId, editionId),
+        );
+        return {
+            editionId,
+            curve: { points: row === null ? [...DEFAULT_SCORE_CURVE_POINTS] : [...row.points] },
+            updatedAt: row === null ? null : row.updatedAt.toISOString(),
+        };
     }
 
     private async recordEvaluationVersion(
@@ -2410,6 +2508,158 @@ export class JudgingService {
     private async requireWritableEdition(organizationId: string, editionId: string): Promise<void> {
         const edition = await this.requireEdition(organizationId, editionId);
         JudgingRules.assertEditionWritable(edition.status);
+    }
+
+    private async assertJudgingOpen(organizationId: string, editionId: string): Promise<void> {
+        const row = await this.database.transaction({ organizationId }, async (session) =>
+            this.repository.findJudgingSettings(session.db, organizationId, editionId),
+        );
+        JudgingRules.assertJudgingOpen(row === null ? true : row.open);
+    }
+
+    /**
+     * A judge sees the full submitted queue when the edition has no organizer
+     * assignments. Rows created here have no assigning organizer, so every
+     * judge still falls back until an organizer configures an assignment.
+     */
+    private async ensureFallbackAssignments(
+        organizationId: string,
+        judgeUserId: string,
+    ): Promise<ReadonlySet<string>> {
+        const fallbackEditions = new Set<string>();
+        const editions = await this.contracts.competitions.listEditions(organizationId);
+        for (const edition of editions) {
+            if (edition.status === "paused" || isEditionResultsFrozen(edition.status)) {
+                continue;
+            }
+            const configured = await this.database.transaction(
+                { organizationId },
+                async (session) =>
+                    this.repository.countConfiguredAssignmentsForEdition(
+                        session.db,
+                        organizationId,
+                        edition.id,
+                    ),
+            );
+            if (configured > 0) {
+                continue;
+            }
+            fallbackEditions.add(edition.id);
+            const submissions = await this.contracts.submissions.listEditionSubmissions(
+                organizationId,
+                edition.id,
+            );
+            const eligible = submissions.filter(
+                (submission) =>
+                    submission.status === "submitted" || submission.status === "accepted",
+            );
+            if (eligible.length === 0) {
+                continue;
+            }
+            const [teams, rubrics] = await Promise.all([
+                this.contracts.teams.listEditionTeams(organizationId, edition.id),
+                this.database.transaction({ organizationId }, async (session) =>
+                    this.repository.listRubrics(session.db, organizationId, edition.id, false),
+                ),
+            ]);
+            if (rubrics.length === 0) {
+                continue;
+            }
+            const divisionByTeamId = new Map(
+                teams.map((team) => [team.id, team.divisionId] as const),
+            );
+            const now = this.clock.now();
+            await this.database.transaction(
+                { organizationId, userId: judgeUserId },
+                async (session) => {
+                    const activeIds = new Set(
+                        await this.repository.listActiveSubmissionIdsForJudge(
+                            session.db,
+                            organizationId,
+                            edition.id,
+                            judgeUserId,
+                        ),
+                    );
+                    let created = 0;
+                    for (const submission of eligible) {
+                        if (activeIds.has(submission.id)) {
+                            continue;
+                        }
+                        const rubric = this.fallbackRubric(
+                            rubrics,
+                            submission.teamId === null
+                                ? null
+                                : (divisionByTeamId.get(submission.teamId) ?? null),
+                        );
+                        if (rubric === undefined) {
+                            continue;
+                        }
+                        const existing = await this.repository.findAssignmentBySubmissionAndJudge(
+                            session.db,
+                            organizationId,
+                            submission.id,
+                            judgeUserId,
+                        );
+                        if (existing !== null && existing.status !== "revoked") {
+                            continue;
+                        }
+                        if (existing === null) {
+                            await this.repository.insertAssignment(session, {
+                                organizationId,
+                                editionId: edition.id,
+                                rubricId: rubric.rubric.id,
+                                submissionId: submission.id,
+                                judgeUserId,
+                                status: "assigned",
+                                assignmentNote: FALLBACK_ASSIGNMENT_NOTE,
+                                dueAt: null,
+                                assignedByUserId: null,
+                            });
+                        } else {
+                            await this.repository.updateAssignment(
+                                session,
+                                organizationId,
+                                existing.id,
+                                {
+                                    status: "assigned",
+                                    rubricId: rubric.rubric.id,
+                                    conflictNote: null,
+                                    assignmentNote: FALLBACK_ASSIGNMENT_NOTE,
+                                    dueAt: null,
+                                    assignedByUserId: null,
+                                    assignedAt: now,
+                                    updatedAt: now,
+                                },
+                            );
+                        }
+                        created += 1;
+                    }
+                    if (created > 0) {
+                        await this.audit.record(session, {
+                            organizationId,
+                            actorUserId: judgeUserId,
+                            action: "judging.assignment.fallback_created",
+                            entityType: "competition_edition",
+                            entityId: edition.id,
+                            metadata: { editionId: edition.id, created },
+                            ip: null,
+                        });
+                    }
+                },
+            );
+        }
+        return fallbackEditions;
+    }
+
+    private fallbackRubric(
+        rubrics: readonly RubricWithCriteria[],
+        divisionId: string | null,
+    ): RubricWithCriteria | undefined {
+        return (
+            rubrics.find((row) => row.rubric.divisionId === divisionId) ??
+            rubrics.find((row) => row.rubric.divisionId === null) ??
+            rubrics[0]
+        );
     }
 
     private async requireOrganization(organizationId: string): Promise<OrganizationSummary> {

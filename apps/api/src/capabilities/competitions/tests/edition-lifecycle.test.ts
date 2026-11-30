@@ -262,14 +262,28 @@ interface Harness {
 
 class FakeRepository {
     row: EditionRow;
+    exists = true;
     readonly updates: EditionUpdateValues[] = [];
+    readonly deletions: string[] = [];
 
     constructor(row: EditionRow) {
         this.row = row;
     }
 
-    async findEdition(): Promise<EditionRow> {
-        return this.row;
+    async findEdition(): Promise<EditionRow | null> {
+        return this.exists ? this.row : null;
+    }
+
+    async lockEdition(): Promise<EditionRow | null> {
+        return this.exists ? this.row : null;
+    }
+
+    async deleteEdition(): Promise<boolean> {
+        if (!this.exists) {
+            return false;
+        }
+        this.deletions.push(this.row.id);
+        return true;
     }
 
     async updateEdition(
@@ -416,5 +430,63 @@ describe("CompetitionService.lifecycle", () => {
         ).rejects.toBeInstanceOf(ValidationError);
         expect(repository.updates).toHaveLength(0);
         expect(audits).toHaveLength(0);
+    });
+});
+
+describe("CompetitionService.deleteEdition", () => {
+    it("locks and deletes the edition inside the transaction", async () => {
+        const { service, repository } = harness("draft", null);
+
+        await expect(service.deleteEdition(ORGANIZATION_ID, EDITION_ID)).resolves.toBe(true);
+        expect(repository.deletions).toEqual([EDITION_ID]);
+    });
+
+    it("reports an edition that disappeared before the delete", async () => {
+        const { service, repository } = harness("draft", null);
+        repository.exists = false;
+
+        await expect(service.deleteEdition(ORGANIZATION_ID, EDITION_ID)).resolves.toBe(false);
+        expect(repository.deletions).toEqual([]);
+    });
+});
+
+describe("CompetitionService.update results release", () => {
+    it("rejects results that open before the edition starts", async () => {
+        const { service, repository } = harness("draft", null);
+        repository.row = { ...repository.row, startsAt: new Date("2026-05-01T00:00:00.000Z") };
+
+        await expect(
+            service.update(
+                auth,
+                ORGANIZATION_ID,
+                EDITION_ID,
+                {
+                    themeName: undefined,
+                    themeDescription: undefined,
+                    resultsOpenAt: "2026-04-30T00:00:00.000Z",
+                },
+                null,
+            ),
+        ).rejects.toBeInstanceOf(ValidationError);
+        expect(repository.updates).toHaveLength(0);
+    });
+
+    it("stores results that open after the edition starts", async () => {
+        const { service, repository } = harness("draft", null);
+        repository.row = { ...repository.row, startsAt: new Date("2026-05-01T00:00:00.000Z") };
+
+        const updated = await service.update(
+            auth,
+            ORGANIZATION_ID,
+            EDITION_ID,
+            {
+                themeName: undefined,
+                themeDescription: undefined,
+                resultsOpenAt: "2026-05-02T00:00:00.000Z",
+            },
+            null,
+        );
+
+        expect(updated.resultsOpenAt).toBe("2026-05-02T00:00:00.000Z");
     });
 });

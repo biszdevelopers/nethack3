@@ -93,6 +93,19 @@ describe("backchannel callbacks", () => {
         });
         expect(me.statusCode).toBe(401);
 
+        const cookieSession = await harness.runtime.app.inject({
+            method: "GET",
+            url: "/api/v1/auth/session",
+            headers: { cookie: auth.cookie },
+        });
+        expect(cookieSession.statusCode).toBe(401);
+
+        const revokedSession = await queryAsOwner<{ revoked_reason: string | null }>(
+            "select revoked_reason from sessions where id = $1",
+            [auth.sessionId],
+        );
+        expect(revokedSession[0]?.revoked_reason).toBe("identity_token_invalid");
+
         const stored = await queryAsOwner<{ jti: string }>(
             "select jti from revoked_access_tokens where jti = $1",
             [claims.jti],

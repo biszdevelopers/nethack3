@@ -245,6 +245,21 @@ export class SubmissionRepository {
         return rows[0]?.count ?? 0;
     }
 
+    /** One submission per team for its whole life, regardless of status. */
+    async countByTeam(
+        db: DatabaseExecutor,
+        organizationId: string,
+        teamId: string,
+    ): Promise<number> {
+        const rows = await db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(submissions)
+            .where(
+                and(eq(submissions.organizationId, organizationId), eq(submissions.teamId, teamId)),
+            );
+        return rows[0]?.count ?? 0;
+    }
+
     async update(
         session: DatabaseSession,
         organizationId: string,

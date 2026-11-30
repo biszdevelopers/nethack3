@@ -5,7 +5,13 @@ import type { DivisionSummary, EditionSummary } from "../../competitions/contrac
 import type { ProjectSummary } from "../../projects/contracts.js";
 import type { SubmissionSummary } from "../../submissions/contracts.js";
 import type { TeamWithMembers } from "../../teams/contracts.js";
-import { ConflictError } from "../../../core/errors.js";
+import { ConflictError, NotFoundError } from "../../../core/errors.js";
+import type { AuditEntry, AuditLogger } from "../../../infrastructure/audit/audit-logger.js";
+import type {
+    DatabaseConnection,
+    DatabaseExecutor,
+    DatabaseSession,
+} from "../../../infrastructure/database/client.js";
 import {
     EditionAdministrationService,
     type EditionAdministrationSources,
@@ -68,6 +74,10 @@ function edition(): EditionSummary {
     };
 }
 
+function editionWithStatus(status: EditionSummary["status"]): EditionSummary {
+    return { ...edition(), status };
+}
+
 function division(): DivisionSummary {
     return {
         id: "66666666-6666-4666-8666-666666666667",
@@ -99,6 +109,7 @@ function team(): TeamWithMembers {
             {
                 userId,
                 displayName: "Fixture Organizer",
+                email: "organizer@example.com",
                 avatarUrl: null,
                 role: "captain",
                 joinedAt: "2026-01-01T00:00:00.000Z",
@@ -182,6 +193,7 @@ function publishedResults(overrides: Partial<PublicResults> = {}): PublicResults
         },
         showScores: true,
         showRanking: true,
+        scoreCurveLabel: "Default",
         judgingEntries: [],
         votingRounds: [],
         peopleChoice: null,
@@ -216,30 +228,44 @@ function sources(options: {
     readonly teamSubmissions?: number;
     readonly published?: PublicResults | null;
     readonly project?: ProjectSummary;
+    readonly edition?: EditionSummary;
+    readonly teamCount?: number;
+    readonly registrationCount?: number;
+    readonly submissionCount?: number;
+    readonly deletionSucceeds?: boolean;
 }): {
     readonly sources: EditionAdministrationSources;
-    readonly updateTeamStatus: ReturnType<typeof vi.fn>;
-    readonly deleteTeam: ReturnType<typeof vi.fn>;
+    readonly overrideTeamStatus: ReturnType<typeof vi.fn>;
+    readonly forceDeleteTeam: ReturnType<typeof vi.fn>;
+    readonly forceDeleteTeams: ReturnType<typeof vi.fn>;
+    readonly deleteEdition: ReturnType<typeof vi.fn>;
     readonly reopenSubmission: ReturnType<typeof vi.fn>;
     readonly removeSubmissionVotes: ReturnType<typeof vi.fn>;
 } {
-    const updateTeamStatus = vi.fn(async () => undefined);
-    const deleteTeam = vi.fn(async () => undefined);
+    const overrideTeamStatus = vi.fn(async () => undefined);
+    const forceDeleteTeam = vi.fn(async () => undefined);
+    const forceDeleteTeams = vi.fn(async () => undefined);
+    const deleteEdition = vi.fn(async () => options.deletionSucceeds ?? true);
     const reopenSubmission = vi.fn(async () => undefined);
     const removeSubmissionVotes = vi.fn(async () => 0);
     return {
         sources: {
             editions: {
-                getEdition: async () => edition(),
+                getEdition: async () => options.edition ?? edition(),
                 listDivisions: async () => [division()],
+                deleteEdition,
             },
             teams: {
+                countTeams: async () => options.teamCount ?? 0,
                 listEditionTeams: async () => [options.team ?? team()],
                 listEditionTeamsWithMembers: async () => [options.team ?? team()],
-                updateTeamStatus,
-                deleteTeam,
+                getTeam: async () => options.team ?? team(),
+                overrideTeamStatus,
+                forceDeleteTeam,
+                forceDeleteTeams,
             },
             submissions: {
+                countSubmissions: async () => options.submissionCount ?? 0,
                 getSubmission: async () => options.submissions?.[0] ?? submission("submitted"),
                 listEditionSubmissions: async () =>
                     options.submissions ?? [submission("submitted")],
@@ -262,12 +288,42 @@ function sources(options: {
             voting: {
                 removeSubmissionVotes,
             },
+            participants: {
+                countRegistrations: async () => ({
+                    total: options.registrationCount ?? 0,
+                    approved: options.registrationCount ?? 0,
+                }),
+            },
         },
-        updateTeamStatus,
-        deleteTeam,
+        overrideTeamStatus,
+        forceDeleteTeam,
+        forceDeleteTeams,
+        deleteEdition,
         reopenSubmission,
         removeSubmissionVotes,
     };
+}
+
+const auditEntries: AuditEntry[] = [];
+
+function service(contractSources: EditionAdministrationSources): EditionAdministrationService {
+    const session: DatabaseSession = {
+        db: {} as DatabaseExecutor,
+        organizationId,
+        userId,
+    };
+    const database = {
+        transaction: async <T>(
+            _options: unknown,
+            work: (value: DatabaseSession) => Promise<T>,
+        ): Promise<T> => work(session),
+    } as unknown as DatabaseConnection;
+    const audit = {
+        async record(_session: DatabaseSession, entry: AuditEntry): Promise<void> {
+            auditEntries.push(entry);
+        },
+    } as unknown as AuditLogger;
+    return new EditionAdministrationService(contractSources, database, audit);
 }
 
 describe("EditionAdministrationService", () => {
@@ -275,10 +331,7 @@ describe("EditionAdministrationService", () => {
         const { sources: contractSources } = sources({
             results: [result(2, { averageScore: 80, displayScore: 88, rank: 1 })],
         });
-        const teams = await new EditionAdministrationService(contractSources).listTeams(
-            organizationId,
-            editionId,
-        );
+        const teams = await service(contractSources).listTeams(organizationId, editionId);
 
         expect(teams).toHaveLength(1);
         expect(teams[0]?.members[0]?.displayName).toBe("Fixture Organizer");
@@ -309,10 +362,7 @@ describe("EditionAdministrationService", () => {
             results: [result(2, { averageScore: 73.5 })],
         });
 
-        const teams = await new EditionAdministrationService(contractSources).listTeams(
-            organizationId,
-            editionId,
-        );
+        const teams = await service(contractSources).listTeams(organizationId, editionId);
 
         expect(teams[0]?.projectTitle).toBe("Newer Project");
         expect(teams[0]?.submittedAt).toBe("2026-01-05T00:00:00.000Z");
@@ -323,10 +373,7 @@ describe("EditionAdministrationService", () => {
     it("reports null project and result fields when the team has neither", async () => {
         const { sources: contractSources } = sources({ submissions: [], results: [] });
 
-        const teams = await new EditionAdministrationService(contractSources).listTeams(
-            organizationId,
-            editionId,
-        );
+        const teams = await service(contractSources).listTeams(organizationId, editionId);
 
         expect(teams[0]?.projectTitle).toBeNull();
         expect(teams[0]?.submittedAt).toBeNull();
@@ -347,10 +394,7 @@ describe("EditionAdministrationService", () => {
             published: publishedResults(),
         });
 
-        const rows = await new EditionAdministrationService(contractSources).listStandings(
-            organizationId,
-            editionId,
-        );
+        const rows = await service(contractSources).listStandings(organizationId, editionId);
 
         expect(rows).toHaveLength(1);
         expect(rows[0]).toEqual({
@@ -382,10 +426,7 @@ describe("EditionAdministrationService", () => {
             published: null,
         });
 
-        const rows = await new EditionAdministrationService(contractSources).listStandings(
-            organizationId,
-            editionId,
-        );
+        const rows = await service(contractSources).listStandings(organizationId, editionId);
 
         expect(rows[0]?.projectTitle).toBe("Draft Project");
         expect(rows[0]?.awards).toEqual([]);
@@ -403,7 +444,7 @@ describe("EditionAdministrationService", () => {
                 result(3, { teamId, teamName: "Fixture Team", rank: 1 }),
             ],
         });
-        const standings = new EditionAdministrationService({
+        const standings = service({
             ...contractSources,
             teams: {
                 ...contractSources.teams,
@@ -424,8 +465,8 @@ describe("EditionAdministrationService", () => {
     });
 
     it("delegates team status changes with the acting user and reason", async () => {
-        const { sources: contractSources, updateTeamStatus } = sources({});
-        await new EditionAdministrationService(contractSources).updateTeamStatus(
+        const { sources: contractSources, overrideTeamStatus } = sources({});
+        await service(contractSources).updateTeamStatus(
             auth(),
             organizationId,
             editionId,
@@ -435,47 +476,30 @@ describe("EditionAdministrationService", () => {
             "127.0.0.1",
         );
 
-        expect(updateTeamStatus).toHaveBeenCalledWith(
+        expect(overrideTeamStatus).toHaveBeenCalledWith(
             { userId, ip: "127.0.0.1" },
             organizationId,
-            editionId,
             teamId,
             "disbanded",
             "The team left the competition.",
         );
     });
 
-    it("blocks team deletion while a submission exists", async () => {
-        const { sources: contractSources, deleteTeam } = sources({ teamSubmissions: 1 });
+    it("force deletes a team with its submissions through the teams contract", async () => {
+        const { sources: contractSources, forceDeleteTeam } = sources({ teamSubmissions: 1 });
+        await service(contractSources).deleteTeam(auth(), organizationId, editionId, teamId, null);
 
-        await expect(
-            new EditionAdministrationService(contractSources).deleteTeam(
-                auth(),
-                organizationId,
-                editionId,
-                teamId,
-                null,
-            ),
-        ).rejects.toBeInstanceOf(ConflictError);
-        expect(deleteTeam).not.toHaveBeenCalled();
+        expect(forceDeleteTeam).toHaveBeenCalledWith({ userId, ip: null }, organizationId, teamId);
     });
 
-    it("deletes an empty team through the teams contract", async () => {
-        const { sources: contractSources, deleteTeam } = sources({ teamSubmissions: 0 });
-        await new EditionAdministrationService(contractSources).deleteTeam(
-            auth(),
-            organizationId,
-            editionId,
-            teamId,
-            null,
-        );
-
-        expect(deleteTeam).toHaveBeenCalledWith(
-            { userId, ip: null },
-            organizationId,
-            editionId,
-            teamId,
-        );
+    it("rejects deleting a team from another edition", async () => {
+        const { sources: contractSources, forceDeleteTeam } = sources({
+            team: { ...team(), editionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
+        });
+        await expect(
+            service(contractSources).deleteTeam(auth(), organizationId, editionId, teamId, null),
+        ).rejects.toBeInstanceOf(NotFoundError);
+        expect(forceDeleteTeam).not.toHaveBeenCalled();
     });
 
     it("blocks reopening after a submitted evaluation", async () => {
@@ -488,7 +512,7 @@ describe("EditionAdministrationService", () => {
         });
 
         await expect(
-            new EditionAdministrationService(contractSources).reopenSubmission(
+            service(contractSources).reopenSubmission(
                 auth(),
                 organizationId,
                 editionId,
@@ -509,7 +533,7 @@ describe("EditionAdministrationService", () => {
         } = sources({ published: publishedResults() });
 
         await expect(
-            new EditionAdministrationService(contractSources).reopenSubmission(
+            service(contractSources).reopenSubmission(
                 auth(),
                 organizationId,
                 editionId,
@@ -531,7 +555,7 @@ describe("EditionAdministrationService", () => {
             results: [result(0)],
         });
 
-        await new EditionAdministrationService(contractSources).reopenSubmission(
+        await service(contractSources).reopenSubmission(
             auth(),
             organizationId,
             editionId,
@@ -550,5 +574,110 @@ describe("EditionAdministrationService", () => {
         expect(removeSubmissionVotes.mock.invocationCallOrder[0]).toBeLessThan(
             reopenSubmission.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
         );
+    });
+});
+
+describe("EditionAdministrationService.deleteEdition", () => {
+    it.each(["active", "judging", "voting", "paused"] as const)(
+        "refuses a %s edition before deleting anything",
+        async (status) => {
+            const { sources: contractSources, deleteEdition } = sources({
+                edition: editionWithStatus(status),
+            });
+
+            await expect(
+                service(contractSources).deleteEdition(auth(), organizationId, editionId, null),
+            ).rejects.toMatchObject({ code: "conflict" });
+            expect(deleteEdition).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each([
+        "draft",
+        "published",
+        "registration_open",
+        "registration_closed",
+        "completed",
+        "archived",
+    ] as const)("deletes an empty %s edition", async (status) => {
+        const { sources: contractSources, deleteEdition } = sources({
+            edition: editionWithStatus(status),
+        });
+
+        await service(contractSources).deleteEdition(auth(), organizationId, editionId, null);
+        expect(deleteEdition).toHaveBeenCalledWith(organizationId, editionId);
+    });
+
+    it("lists teams, registrations, submissions, published results, and awards in one conflict", async () => {
+        const { sources: contractSources, deleteEdition } = sources({
+            edition: editionWithStatus("draft"),
+            teamCount: 2,
+            registrationCount: 3,
+            submissionCount: 1,
+            published: publishedResults(),
+        });
+
+        const attempt = service(contractSources).deleteEdition(
+            auth(),
+            organizationId,
+            editionId,
+            null,
+        );
+
+        await expect(attempt).rejects.toBeInstanceOf(ConflictError);
+        await expect(attempt).rejects.toThrow(
+            "The edition cannot be deleted: 2 teams; 3 registrations; 1 submission; published results; 1 award.",
+        );
+        expect(deleteEdition).not.toHaveBeenCalled();
+    });
+
+    it("names the running phase together with the stored data", async () => {
+        const { sources: contractSources, deleteEdition } = sources({
+            edition: editionWithStatus("judging"),
+            teamCount: 1,
+        });
+
+        await expect(
+            service(contractSources).deleteEdition(auth(), organizationId, editionId, null),
+        ).rejects.toThrow("The edition cannot be deleted: the edition is judging; 1 team.");
+        expect(deleteEdition).not.toHaveBeenCalled();
+    });
+
+    it("deletes an empty edition and audits the removal", async () => {
+        auditEntries.length = 0;
+        const { sources: contractSources, deleteEdition } = sources({
+            edition: editionWithStatus("draft"),
+        });
+
+        await service(contractSources).deleteEdition(
+            auth(),
+            organizationId,
+            editionId,
+            "203.0.113.10",
+        );
+
+        expect(deleteEdition).toHaveBeenCalledWith(organizationId, editionId);
+        expect(auditEntries).toHaveLength(1);
+        expect(auditEntries[0]).toMatchObject({
+            organizationId,
+            actorUserId: userId,
+            action: "competition.edition.deleted",
+            entityType: "competition_edition",
+            entityId: editionId,
+            metadata: { editionId, name: "Edition", slug: "edition" },
+            ip: "203.0.113.10",
+        });
+    });
+
+    it("reports a missing edition instead of deleting", async () => {
+        const { sources: contractSources, deleteEdition } = sources({
+            edition: editionWithStatus("draft"),
+            deletionSucceeds: false,
+        });
+
+        await expect(
+            service(contractSources).deleteEdition(auth(), organizationId, editionId, null),
+        ).rejects.toMatchObject({ code: "not_found" });
+        expect(deleteEdition).toHaveBeenCalledWith(organizationId, editionId);
     });
 });

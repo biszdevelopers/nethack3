@@ -10,18 +10,22 @@ const WEBP_SIGNATURE = Buffer.concat([
     Buffer.from([0x20, 0x00, 0x00, 0x00]),
     Buffer.from("WEBP", "ascii"),
 ]);
+const GIF_SIGNATURE = Buffer.from("GIF89a", "ascii");
 
 function dataUrl(mimeType: string, bytes: Buffer): string {
     return `data:${mimeType};base64,${bytes.toString("base64")}`;
 }
 
 describe("profile theme validation", () => {
-    it("accepts PNG, JPEG, and WebP images", () => {
+    it("accepts PNG, JPEG, GIF, and WebP images", () => {
         expect(normalizeProfileTheme(dataUrl("image/png", PNG_SIGNATURE))).toBe(
             dataUrl("image/png", PNG_SIGNATURE),
         );
         expect(normalizeProfileTheme(dataUrl("image/jpeg", JPEG_SIGNATURE))).toBe(
             dataUrl("image/jpeg", JPEG_SIGNATURE),
+        );
+        expect(normalizeProfileTheme(dataUrl("image/gif", GIF_SIGNATURE))).toBe(
+            dataUrl("image/gif", GIF_SIGNATURE),
         );
         expect(normalizeProfileTheme(dataUrl("image/webp", WEBP_SIGNATURE))).toBe(
             dataUrl("image/webp", WEBP_SIGNATURE),
@@ -43,7 +47,7 @@ describe("profile theme validation", () => {
         );
     });
 
-    it("rejects images over the 1 MB limit", () => {
+    it("rejects images over the 7 MB limit", () => {
         const oversized = Buffer.alloc(PROFILE_THEME_MAX_BYTES + 1);
         PNG_SIGNATURE.copy(oversized);
         expect(() => normalizeProfileTheme(dataUrl("image/png", oversized))).toThrow(

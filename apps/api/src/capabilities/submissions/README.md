@@ -15,9 +15,9 @@ Owns submissions, their version history, review state, and attached files. Depen
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/api/v1/submissions` | Organization header required. Filters `editionId`, `projectId`, `mine`; cursor on `created_at`. Owners/organizers see everything unless `mine=true`; everyone else sees submissions of owned, member, or team projects. |
-| POST | `/api/v1/submissions` | Project owner, project member, or organizer. Creates a `draft`; one submission per project, enforced by `submissions_project_unique`. Idempotent via `IdempotencyService` (`submissions.create`). |
+| POST | `/api/v1/submissions` | Project owner/member, team member, or organizer. Creates a `draft`; one submission per project (`submissions_project_unique`) and per team (`submissions_team_unique`). Idempotent via `IdempotencyService` (`submissions.create`). |
 | GET | `/api/v1/submissions/:submissionId` | Project owner/member, submission team member, or organizer. |
-| POST | `/api/v1/submissions/:submissionId/versions` | Project manager only. Snapshots metadata, increments `currentVersion`, attaches approved project files through the `files` contract. Idempotent (`submissions.version`). |
+| POST | `/api/v1/submissions/:submissionId/versions` | Project owner/member, team member, or organizer. Requires a 30+ character description when `submit=true`. Snapshots metadata, increments `currentVersion`, attaches approved project files through the `files` contract. Idempotent (`submissions.version`). |
 | GET | `/api/v1/submissions/:submissionId/versions` | Same visibility as detail; returns every version with the files attached to it. |
 | POST | `/api/v1/submissions/:submissionId/review` | Organization owner/organizer only. Explicit transitions; emits `submissions.submission.reviewed`. |
 | POST | `/api/v1/submissions/:submissionId/withdraw` | Project manager only. `draft`, `submitted`, or `changes_requested` → `withdrawn`. |
@@ -43,8 +43,11 @@ disqualified        -> terminal
 
 - A revision is allowed while the submission is `draft`, `submitted`, or `changes_requested`.
 - `POST /versions` locks the submission row with `SELECT ... FOR UPDATE`, then inserts `currentVersion + 1`. `submission_versions_submission_version_unique` is the final defense against concurrent writers.
-- The edition must be one of `published`, `registration_open`, `registration_closed`, `active`, or `judging`; `completed` and `archived` always reject. `startsAt`/`endsAt` are compared with `ctx.clock.now()`, never client time. `endsAt` is the hard deadline (`The submission deadline has passed.`).
+- The edition must be one of `published`, `registration_open`, `registration_closed`, or `active`; `judging`, `voting`, `completed`, and `archived` reject. This is the same shared window rule that gates team and project changes. `startsAt`/`endsAt` are compared with `ctx.clock.now()`, never client time. `endsAt` is the hard deadline (`The submission deadline has passed.`). An organizer reopen clears the lock but does not move the deadline.
 - `submit=true` sets `status = submitted` and `submittedAt`; saving without `submit` keeps the current status (a draft stays a draft).
+- A submitted version needs a trimmed `descriptionMarkdown` of at least 30 characters; drafts may leave it empty.
+- A team owns at most one submission for its whole life, whatever its status. `POST /submissions` counts team rows and rejects a second one, and `submissions_team_unique` (partial unique index on `team_id`) turns the race into the same `409 conflict`.
+- Any project member, team member, or organizer may create and version a submission.
 
 ## Data ownership and files
 

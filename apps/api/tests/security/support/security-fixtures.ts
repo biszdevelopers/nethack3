@@ -422,6 +422,8 @@ export async function buildSecurityFixture(harness: TestHarness): Promise<Securi
         payload: {
             title: "Submission One",
             summary: "The first submitted version.",
+            descriptionMarkdown:
+                "A security fixture project with a submitted description long enough to pass.",
             submit: true,
         },
         headers: { "x-nethack-organization-id": organizationId },
@@ -536,7 +538,7 @@ export async function buildSecurityFixture(harness: TestHarness): Promise<Securi
         payload: {
             title: "Submission Two",
             summary: "The second submitted version.",
-            descriptionMarkdown: "A second eligible submission.",
+            descriptionMarkdown: "A second eligible submission with enough description text.",
             submit: true,
         },
         headers: { "x-nethack-organization-id": organizationId },

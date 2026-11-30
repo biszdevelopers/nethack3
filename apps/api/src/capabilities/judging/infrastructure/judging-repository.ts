@@ -3,6 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import type { JudgeAssignmentStatus, OrganizationRole } from "@nethack/contracts";
 import type { DatabaseExecutor, DatabaseSession } from "../../../infrastructure/database/client.js";
 import {
+    editionJudgingSettings,
     evaluations,
     evaluationScores,
     evaluationVersions,
@@ -33,6 +34,7 @@ export type EvaluationRow = typeof evaluations.$inferSelect;
 export type EvaluationScoreRow = typeof evaluationScores.$inferSelect;
 export type EvaluationVersionRow = typeof evaluationVersions.$inferSelect;
 export type JudgeFlagRow = typeof judgeFlags.$inferSelect;
+export type JudgingSettingsRow = typeof editionJudgingSettings.$inferSelect;
 
 export interface RubricWithCriteria {
     readonly rubric: RubricRow;
@@ -171,7 +173,7 @@ export interface NewEvaluationValues {
     readonly judgeUserId: string;
     readonly status: "draft" | "submitted";
     readonly overallComment: string;
-    readonly weightedScore: string;
+    readonly weightedScore: string | null;
 }
 
 export interface EvaluationUpdateValues {
@@ -527,6 +529,52 @@ export class JudgingRepository {
         return rows[0] ?? null;
     }
 
+    async findJudgingSettings(
+        db: DatabaseExecutor,
+        organizationId: string,
+        editionId: string,
+    ): Promise<JudgingSettingsRow | null> {
+        const rows = await db
+            .select()
+            .from(editionJudgingSettings)
+            .where(
+                and(
+                    eq(editionJudgingSettings.organizationId, organizationId),
+                    eq(editionJudgingSettings.editionId, editionId),
+                ),
+            )
+            .limit(1);
+        return rows[0] ?? null;
+    }
+
+    async upsertJudgingSettings(
+        session: DatabaseSession,
+        values: {
+            readonly organizationId: string;
+            readonly editionId: string;
+            readonly open: boolean;
+            readonly updatedAt: Date;
+            readonly updatedByUserId: string;
+        },
+    ): Promise<JudgingSettingsRow> {
+        const [row] = await session.db
+            .insert(editionJudgingSettings)
+            .values(values)
+            .onConflictDoUpdate({
+                target: [editionJudgingSettings.organizationId, editionJudgingSettings.editionId],
+                set: {
+                    open: values.open,
+                    updatedAt: values.updatedAt,
+                    updatedByUserId: values.updatedByUserId,
+                },
+            })
+            .returning();
+        if (row === undefined) {
+            throw new Error("The judging settings could not be saved.");
+        }
+        return row;
+    }
+
     async findScoreCurve(
         db: DatabaseExecutor,
         organizationId: string,
@@ -736,6 +784,24 @@ export class JudgingRepository {
             )
             .limit(1);
         return rows[0] ?? null;
+    }
+
+    async countConfiguredAssignmentsForEdition(
+        db: DatabaseExecutor,
+        organizationId: string,
+        editionId: string,
+    ): Promise<number> {
+        const rows = await db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(judgeAssignments)
+            .where(
+                and(
+                    eq(judgeAssignments.organizationId, organizationId),
+                    eq(judgeAssignments.editionId, editionId),
+                    isNotNull(judgeAssignments.assignedByUserId),
+                ),
+            );
+        return rows[0]?.count ?? 0;
     }
 
     async listActiveSubmissionIdsForJudge(

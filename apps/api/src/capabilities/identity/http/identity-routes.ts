@@ -25,18 +25,23 @@ import { ProfileThemeRepository } from "../infrastructure/profile-theme-reposito
 
 const publicUserParams = z.object({ userId: idSchema });
 
+const LOGIN_FLOW_COOKIE_PATH = "/api/v1/auth";
+
 export async function registerIdentityRoutes(
     app: NethackServer,
     context: CapabilityContext,
 ): Promise<void> {
     const guard = new AuthGuard(context.config, context.auth.sessions, context.auth.bearer);
     const profileThemes = new ProfileThemeRepository(context.database, context.clock);
+    const loginFlowCookieName = context.config.isProduction
+        ? "__Host-nethack_login"
+        : "nethack_login";
 
     app.get(
         "/api/v1/auth/login",
         {
             schema: { querystring: loginQuerySchema, hide: true },
-            config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
+            config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
         },
         async (request, reply) => {
             const returnTo = normalizeReturnTo(
@@ -44,6 +49,13 @@ export async function registerIdentityRoutes(
                 context.config.origins.workspace,
             );
             const result = await context.auth.login.start(returnTo, guard.requestMetadata(request));
+            reply.setCookie(loginFlowCookieName, result.state, {
+                httpOnly: true,
+                secure: context.config.isProduction,
+                sameSite: "lax",
+                path: LOGIN_FLOW_COOKIE_PATH,
+                maxAge: context.config.loginTransactionTtlSeconds,
+            });
             return reply.redirect(result.authorizationUrl, 302);
         },
     );
@@ -52,10 +64,11 @@ export async function registerIdentityRoutes(
         "/api/v1/auth/callback",
         {
             schema: { querystring: callbackQuerySchema, hide: true },
-            config: { rateLimit: { max: 30, timeWindow: "1 minute" } },
+            config: { rateLimit: { max: 120, timeWindow: "1 minute" } },
         },
         async (request, reply) => {
             const previousSession = request.cookies[context.config.session.cookieName];
+            const flowState = request.cookies[loginFlowCookieName] ?? null;
             const result = await context.auth.login.complete(
                 new URLSearchParams(
                     Object.entries(request.query).filter(
@@ -64,7 +77,9 @@ export async function registerIdentityRoutes(
                 ),
                 guard.requestMetadata(request),
                 typeof previousSession === "string" ? previousSession : null,
+                flowState,
             );
+            reply.clearCookie(loginFlowCookieName, { path: LOGIN_FLOW_COOKIE_PATH });
             if (result.sessionToken.length > 0) {
                 reply.setCookie(
                     context.config.session.cookieName,
@@ -146,8 +161,8 @@ export async function registerIdentityRoutes(
                 body: updateProfileRequestSchema,
                 response: { 200: userWithProfileThemeSchema },
             },
-            // A 1 MB image becomes roughly 1.4 MB of base64 inside the JSON body.
-            bodyLimit: 2 * 1024 * 1024,
+            // A 7 MB image becomes roughly 9.4 MB of base64 inside the JSON body.
+            bodyLimit: 11 * 1024 * 1024,
         },
         async (request) => {
             const auth = await guard.require(request);

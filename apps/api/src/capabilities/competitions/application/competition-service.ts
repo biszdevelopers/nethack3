@@ -208,6 +208,22 @@ export class CompetitionService {
         );
     }
 
+    /**
+     * Removes an edition. The edition row is locked inside the transaction so
+     * the delete waits for in-flight child inserts instead of racing them, but
+     * a row committed after the caller's emptiness check is still cascaded.
+     * Emptiness is the caller's guard.
+     */
+    async deleteEdition(organizationId: string, editionId: string): Promise<boolean> {
+        return this.database.transaction({ organizationId }, async (session) => {
+            const current = await this.repository.lockEdition(session, organizationId, editionId);
+            if (current === null) {
+                return false;
+            }
+            return this.repository.deleteEdition(session, organizationId, editionId);
+        });
+    }
+
     async organizerEditions(
         organizationId: string,
         options: EditionPageOptions,
@@ -432,6 +448,10 @@ export class CompetitionService {
                             : parseNullable(input.startsAt),
                     endsAt:
                         input.endsAt === undefined ? current.endsAt : parseNullable(input.endsAt),
+                    resultsOpenAt:
+                        input.resultsOpenAt === undefined
+                            ? current.resultsOpenAt
+                            : parseNullable(input.resultsOpenAt),
                 });
 
                 const values: MutableEditionUpdate = { updatedAt: now };

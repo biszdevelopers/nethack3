@@ -11,7 +11,12 @@ import type {
 import type { AuthContext } from "../../../authentication/types.js";
 import type { Clock } from "../../../core/clock.js";
 import { domainEvents } from "../../../core/domain-event.js";
-import { ConflictError, ForbiddenError, NotFoundError } from "../../../core/errors.js";
+import {
+    ConflictError,
+    databaseErrorDetails,
+    ForbiddenError,
+    NotFoundError,
+} from "../../../core/errors.js";
 import type { OutboxPublisher } from "../../../core/outbox.js";
 import type { DatabaseConnection } from "../../../infrastructure/database/client.js";
 import type { AuditLogger } from "../../../infrastructure/audit/audit-logger.js";
@@ -32,6 +37,8 @@ import type {
 } from "../infrastructure/submission-repository.js";
 
 const LIST_SCAN_BATCH = 50;
+
+const TEAM_SUBMISSION_CONFLICT = "This team already has a submission for this competition.";
 
 export interface SubmissionContracts {
     readonly projects: ProjectsContract;
@@ -173,6 +180,14 @@ export class SubmissionService {
         SubmissionRules.assertProjectEvidence(project);
         await this.assertTeamAcceptsSubmission(organizationId, project.teamId);
         const now = this.clock.now();
+        const edition = await this.contracts.competitions.getEdition(
+            organizationId,
+            project.editionId,
+        );
+        if (edition === null) {
+            throw new NotFoundError("The competition edition was not found.");
+        }
+        SubmissionRules.assertSubmissionWindow(edition, now);
         try {
             const row = await this.database.transaction(
                 { organizationId, userId: auth.user.id },
@@ -184,6 +199,16 @@ export class SubmissionService {
                     );
                     if (existing !== null) {
                         throw new ConflictError("A submission already exists for this project.");
+                    }
+                    if (
+                        project.teamId !== null &&
+                        (await this.repository.countByTeam(
+                            session.db,
+                            organizationId,
+                            project.teamId,
+                        )) > 0
+                    ) {
+                        throw new ConflictError(TEAM_SUBMISSION_CONFLICT);
                     }
                     const created = await this.repository.insert(session, {
                         organizationId,
@@ -216,6 +241,9 @@ export class SubmissionService {
                 await this.teamName(organizationId, row.teamId),
             );
         } catch (error) {
+            if (isTeamSubmissionViolation(error)) {
+                throw new ConflictError(TEAM_SUBMISSION_CONFLICT);
+            }
             if (isUniqueViolation(error)) {
                 throw new ConflictError("A submission already exists for this project.");
             }
@@ -243,6 +271,7 @@ export class SubmissionService {
         input: CreateSubmissionVersionRequest,
         ip: string | null,
     ): Promise<SubmissionDetail> {
+        SubmissionRules.assertSubmissionDescription(input.descriptionMarkdown, input.submit);
         const now = this.clock.now();
         try {
             const outcome = await this.database.transaction(
@@ -632,8 +661,14 @@ export class SubmissionService {
         if (await this.contracts.projects.isProjectMember(organizationId, projectId, userId)) {
             return project;
         }
+        if (
+            project.teamId !== null &&
+            (await this.contracts.teams.isTeamMember(organizationId, project.teamId, userId))
+        ) {
+            return project;
+        }
         throw new ForbiddenError(
-            "Only the project owner, a project member, or an organizer may manage this submission.",
+            "Only a project member, a team member, or an organizer may manage this submission.",
         );
     }
 
@@ -896,10 +931,10 @@ function toFile(row: SubmissionFileRow): SubmissionFile {
 }
 
 function isUniqueViolation(error: unknown): boolean {
-    return (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        (error as { code?: unknown }).code === "23505"
-    );
+    return databaseErrorDetails(error).code === "23505";
+}
+
+function isTeamSubmissionViolation(error: unknown): boolean {
+    const details = databaseErrorDetails(error);
+    return details.code === "23505" && details.constraint === "submissions_team_unique";
 }

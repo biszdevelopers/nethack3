@@ -176,6 +176,21 @@ export class VotingRules {
         }
     }
 
+    /** Round details stay editable until the round is published. */
+    static assertDetailsEditable(status: VotingRoundStatus): void {
+        if (status === "published") {
+            throw new ConflictError(
+                "Published round details are frozen. Reopen the round before editing it.",
+            );
+        }
+    }
+
+    static assertReopenable(status: VotingRoundStatus): void {
+        if (status !== "closed" && status !== "published") {
+            throw new ConflictError("Only a closed or published round can be reopened.");
+        }
+    }
+
     static isVotableSubmission(status: SubmissionStatus): boolean {
         return VOTABLE_SUBMISSION_STATUSES.has(status);
     }

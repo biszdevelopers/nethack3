@@ -1,4 +1,5 @@
 import { and, eq, isNull, gt } from "drizzle-orm";
+import { timingSafeEqual } from "node:crypto";
 import type { AppConfig } from "../core/configuration.js";
 import type { Clock } from "../core/clock.js";
 import type { Logger } from "../core/logger.js";
@@ -22,6 +23,7 @@ export type LoginFailureReason =
 
 export interface LoginStartResult {
     readonly authorizationUrl: string;
+    readonly state: string;
 }
 
 export interface LoginCompletionResult {
@@ -79,13 +81,14 @@ export class LoginService {
                 this.clock.now().getTime() + this.config.loginTransactionTtlSeconds * 1000,
             ),
         });
-        return { authorizationUrl: authorization.url.toString() };
+        return { authorizationUrl: authorization.url.toString(), state: authorization.state };
     }
 
     async complete(
         query: URLSearchParams,
         metadata: RequestMetadata,
         previousSessionToken: string | null,
+        flowState: string | null,
     ): Promise<LoginCompletionResult> {
         const providerError = query.get("error");
         if (providerError !== null) {
@@ -119,6 +122,13 @@ export class LoginService {
 
         if (consumed === null) {
             return this.failure("login_expired");
+        }
+
+        // The flow cookie binds the callback to the browser that started it.
+        // Without this check an attacker can hand a victim a callback URL for
+        // the attacker's own authorization code.
+        if (flowState === null || !constantTimeEqual(flowState, state)) {
+            return this.failure("login_failed");
         }
 
         const callbackUrl = new URL(this.config.basisAuth.redirectUri);
@@ -204,4 +214,13 @@ function toWorkspaceUrl(path: string, workspaceOrigin: string): string {
 
 export function createStateToken(): string {
     return randomToken(32);
+}
+
+function constantTimeEqual(left: string, right: string): boolean {
+    const leftBytes = Buffer.from(left, "utf8");
+    const rightBytes = Buffer.from(right, "utf8");
+    if (leftBytes.length !== rightBytes.length) {
+        return false;
+    }
+    return timingSafeEqual(leftBytes, rightBytes);
 }

@@ -4,8 +4,8 @@ import { TeamRules, type EditionTeamPolicy, type TeamSizeLimits } from "../domai
 
 const openEdition: EditionTeamPolicy = {
     status: "registration_open",
-    registrationOpensAt: null,
-    registrationClosesAt: null,
+    startsAt: null,
+    endsAt: null,
     teamMinSize: 2,
     teamMaxSize: 4,
 };
@@ -107,42 +107,60 @@ describe("TeamRules readiness", () => {
     });
 });
 
-describe("TeamRules edition eligibility", () => {
-    it("allows published and open editions", () => {
-        expect(() =>
-            TeamRules.assertEditionAcceptsTeams(openEdition, new Date("2026-01-01T00:00:00Z")),
-        ).not.toThrow();
-        expect(() =>
-            TeamRules.assertEditionAcceptsTeams(
-                { ...openEdition, status: "published" },
-                new Date("2026-01-01T00:00:00Z"),
-            ),
-        ).not.toThrow();
+describe("TeamRules submission window", () => {
+    const now = new Date("2026-01-01T00:00:00.000Z");
+
+    it("accepts every open edition status", () => {
+        for (const status of [
+            "published",
+            "registration_open",
+            "registration_closed",
+            "active",
+        ] as const) {
+            expect(() =>
+                TeamRules.assertSubmissionsOpen({ ...openEdition, status }, now),
+            ).not.toThrow();
+        }
     });
 
-    it("rejects editions that are not accepting teams", () => {
-        expect(() =>
-            TeamRules.assertEditionAcceptsTeams(
-                { ...openEdition, status: "registration_closed" },
-                new Date("2026-01-01T00:00:00Z"),
-            ),
-        ).toThrow(ConflictError);
+    it("rejects editions that are not accepting work", () => {
+        for (const status of [
+            "draft",
+            "judging",
+            "voting",
+            "paused",
+            "completed",
+            "archived",
+        ] as const) {
+            expect(() => TeamRules.assertSubmissionsOpen({ ...openEdition, status }, now)).toThrow(
+                ConflictError,
+            );
+        }
     });
 
-    it("enforces the registration window", () => {
+    it("enforces the scheduled window inclusively", () => {
         const windowed: EditionTeamPolicy = {
             ...openEdition,
-            registrationOpensAt: "2026-01-10T00:00:00.000Z",
-            registrationClosesAt: "2026-01-20T00:00:00.000Z",
+            startsAt: "2026-01-10T00:00:00.000Z",
+            endsAt: "2026-01-20T00:00:00.000Z",
         };
         expect(() =>
-            TeamRules.assertEditionAcceptsTeams(windowed, new Date("2026-01-01T00:00:00Z")),
-        ).toThrow(ConflictError);
+            TeamRules.assertSubmissionsOpen(windowed, new Date("2026-01-01T00:00:00Z")),
+        ).toThrow(/not opened/i);
         expect(() =>
-            TeamRules.assertEditionAcceptsTeams(windowed, new Date("2026-01-25T00:00:00Z")),
-        ).toThrow(ConflictError);
+            TeamRules.assertSubmissionsOpen(windowed, new Date("2026-01-25T00:00:00Z")),
+        ).toThrow(/deadline has passed/i);
         expect(() =>
-            TeamRules.assertEditionAcceptsTeams(windowed, new Date("2026-01-15T00:00:00Z")),
+            TeamRules.assertSubmissionsOpen(windowed, new Date("2026-01-10T00:00:00Z")),
+        ).not.toThrow();
+        expect(() =>
+            TeamRules.assertSubmissionsOpen(windowed, new Date("2026-01-20T00:00:00Z")),
+        ).not.toThrow();
+    });
+
+    it("accepts editions without a start or end time", () => {
+        expect(() =>
+            TeamRules.assertSubmissionsOpen(openEdition, new Date("2030-01-01T00:00:00Z")),
         ).not.toThrow();
     });
 });
@@ -303,5 +321,21 @@ describe("TeamRules status transitions", () => {
             );
             expect(() => TeamRules.assertStatusTransition(status, "ready")).toThrow(ConflictError);
         }
+    });
+
+    it("lets an organizer override every transition except around disbanded", () => {
+        for (const from of ["withdrawn", "disqualified", "no_show"] as const) {
+            expect(() => TeamRules.assertOverrideTransition(from, "forming")).not.toThrow();
+            expect(() => TeamRules.assertOverrideTransition(from, "ready")).not.toThrow();
+        }
+        expect(() => TeamRules.assertOverrideTransition("forming", "ready")).not.toThrow();
+        expect(() => TeamRules.assertOverrideTransition("ready", "withdrawn")).not.toThrow();
+        expect(() => TeamRules.assertOverrideTransition("disbanded", "forming")).toThrow(
+            ConflictError,
+        );
+        expect(() => TeamRules.assertOverrideTransition("forming", "disbanded")).toThrow(
+            ConflictError,
+        );
+        expect(() => TeamRules.assertOverrideTransition("disbanded", "disbanded")).not.toThrow();
     });
 });

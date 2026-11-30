@@ -1,8 +1,13 @@
 import { eq, sql } from "drizzle-orm";
+import type { AppConfig } from "../core/configuration.js";
 import type { Clock } from "../core/clock.js";
 import type { Logger } from "../core/logger.js";
-import type { DatabaseConnection } from "../infrastructure/database/client.js";
-import { externalIdentities, users } from "../infrastructure/database/schema/index.js";
+import type { DatabaseConnection, DatabaseSession } from "../infrastructure/database/client.js";
+import {
+    externalIdentities,
+    globalAdministrators,
+    users,
+} from "../infrastructure/database/schema/index.js";
 import type { IdTokenClaims } from "./basis-auth-client.js";
 import type { UserRow } from "./types.js";
 
@@ -19,11 +24,13 @@ export interface ProfileUpdate {
 }
 
 export class UserService {
+    private readonly config: AppConfig;
     private readonly database: DatabaseConnection;
     private readonly clock: Clock;
     private readonly logger: Logger;
 
-    constructor(database: DatabaseConnection, clock: Clock, logger: Logger) {
+    constructor(config: AppConfig, database: DatabaseConnection, clock: Clock, logger: Logger) {
+        this.config = config;
         this.database = database;
         this.clock = clock;
         this.logger = logger.child({ component: "users" });
@@ -68,9 +75,11 @@ export class UserService {
                         .where(eq(users.id, match.user.id))
                         .returning();
                     if (updated !== undefined) {
+                        await this.ensureInitialAdministrator(session, updated);
                         return updated;
                     }
                 }
+                await this.ensureInitialAdministrator(session, match.user);
                 return match.user;
             }
 
@@ -115,8 +124,30 @@ export class UserService {
                 createdAt: now,
                 lastLoginAt: now,
             });
+            await this.ensureInitialAdministrator(session, created);
             return created;
         });
+    }
+
+    private async ensureInitialAdministrator(
+        session: DatabaseSession,
+        user: UserRow,
+    ): Promise<void> {
+        if (user.email === null) {
+            return;
+        }
+        if (!this.config.initialAdminEmails.includes(user.email.toLowerCase())) {
+            return;
+        }
+        await session.db
+            .insert(globalAdministrators)
+            .values({
+                userId: user.id,
+                grantedByUserId: null,
+                reason: "initial administrator",
+                grantedAt: this.clock.now(),
+            })
+            .onConflictDoNothing();
     }
 
     async getById(userId: string): Promise<UserRow | null> {

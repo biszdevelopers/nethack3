@@ -73,6 +73,9 @@ export const competitionsCapability: CapabilityDefinition = {
             async listMilestones(organizationId, editionId) {
                 return service.milestones(organizationId, editionId);
             },
+            deleteEdition(organizationId, editionId) {
+                return service.deleteEdition(organizationId, editionId);
+            },
             freezeForResults(session, organizationId, editionId) {
                 return service.freezeForResults(session, organizationId, editionId);
             },

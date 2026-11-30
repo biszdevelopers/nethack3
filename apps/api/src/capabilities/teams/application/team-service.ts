@@ -183,6 +183,7 @@ export class TeamService {
                 list.push({
                     userId: member.userId,
                     displayName: member.displayName,
+                    email: member.email,
                     avatarUrl: member.avatarUrl,
                     role: member.role,
                     joinedAt: member.joinedAt.toISOString(),
@@ -324,6 +325,89 @@ export class TeamService {
         );
     }
 
+    async forceDeleteTeam(
+        actor: { readonly userId: string; readonly ip: string | null },
+        organizationId: string,
+        teamId: string,
+    ): Promise<void> {
+        await this.database.transaction(
+            { organizationId, userId: actor.userId },
+            async (session) => {
+                const team = await this.repository.findByIdForUpdate(
+                    session,
+                    organizationId,
+                    teamId,
+                );
+                if (team === null) {
+                    throw new NotFoundError("The team was not found.");
+                }
+                await this.forceDeleteTeamRow(session, team, actor);
+            },
+        );
+    }
+
+    async forceDeleteTeams(
+        actor: { readonly userId: string; readonly ip: string | null },
+        organizationId: string,
+        editionId: string,
+        teamIds: readonly string[],
+    ): Promise<void> {
+        await this.database.transaction(
+            { organizationId, userId: actor.userId },
+            async (session) => {
+                for (const teamId of teamIds) {
+                    const team = await this.repository.findByIdForUpdate(
+                        session,
+                        organizationId,
+                        teamId,
+                    );
+                    if (team === null || team.editionId !== editionId) {
+                        throw new NotFoundError("The team was not found in this edition.");
+                    }
+                    await this.forceDeleteTeamRow(session, team, actor);
+                }
+            },
+        );
+    }
+
+    async overrideTeamStatus(
+        actor: { readonly userId: string; readonly ip: string | null },
+        organizationId: string,
+        teamId: string,
+        status: TeamStatus,
+        reason: string,
+    ): Promise<void> {
+        await this.database.transaction(
+            { organizationId, userId: actor.userId },
+            async (session) => {
+                const team = await this.repository.findByIdForUpdate(
+                    session,
+                    organizationId,
+                    teamId,
+                );
+                if (team === null) {
+                    throw new NotFoundError("The team was not found.");
+                }
+                TeamRules.assertOverrideTransition(team.status, status);
+                const statusReason = TeamRules.statusReason(status, reason);
+                await this.repository.update(session, teamId, {
+                    status,
+                    statusReason,
+                    updatedAt: this.clock.now(),
+                });
+                await this.audit.record(session, {
+                    organizationId,
+                    actorUserId: actor.userId,
+                    action: "team.status.overridden",
+                    entityType: "team",
+                    entityId: teamId,
+                    metadata: { from: team.status, status, reason: statusReason },
+                    ip: actor.ip,
+                });
+            },
+        );
+    }
+
     async create(
         auth: AuthContext,
         organizationId: string,
@@ -335,7 +419,7 @@ export class TeamService {
         TeamRules.assertParticipantRole(
             await this.organizations.getMembershipRole(organizationId, auth.user.id),
         );
-        TeamRules.assertEditionAcceptsTeams(edition, now);
+        TeamRules.assertSubmissionsOpen(edition, now);
         TeamRules.requireApprovedRegistration(
             await this.participants.getRegistration(organizationId, input.editionId, auth.user.id),
         );
@@ -478,6 +562,7 @@ export class TeamService {
                     TeamRules.assertActiveTeam(team.status);
                     TeamRules.assertNotLocked(team.lockedAt);
                     const edition = await this.resolveEdition(organizationId, team.editionId);
+                    TeamRules.assertSubmissionsOpen(edition, this.clock.now());
                     const divisionId =
                         input.divisionId === undefined ? team.divisionId : input.divisionId;
                     const division = await this.resolveDivision(
@@ -571,6 +656,14 @@ export class TeamService {
                     TeamRules.assertCaptainOnly(team.captainUserId, auth.user.id);
                     TeamRules.assertActiveTeam(team.status);
                     TeamRules.assertNotLocked(team.lockedAt);
+                    const edition = await this.resolveEdition(organizationId, team.editionId);
+                    TeamRules.assertSubmissionsOpen(edition, now);
+                    const division = await this.resolveDivision(
+                        organizationId,
+                        team.editionId,
+                        team.divisionId,
+                    );
+                    const limits = TeamRules.limits(edition, division);
                     if (auth.user.email !== null && auth.user.email.toLowerCase() === email) {
                         throw new ConflictError("You cannot invite yourself to your team.");
                     }
@@ -580,10 +673,7 @@ export class TeamService {
                         teamId,
                         now,
                     );
-                    TeamRules.assertInviteCapacity(memberCount, pendingCount, {
-                        min: 1,
-                        max: team.maxMembers,
-                    });
+                    TeamRules.assertInviteCapacity(memberCount, pendingCount, limits);
                     const invitedUser = await this.repository.userByEmail(session.db, email);
                     if (
                         invitedUser !== null &&
@@ -620,6 +710,12 @@ export class TeamService {
                                   invitedByUserId: auth.user.id,
                                   expiresAt,
                               });
+                    if (team.maxMembers !== limits.max) {
+                        await this.repository.update(session, teamId, {
+                            maxMembers: limits.max,
+                            updatedAt: now,
+                        });
+                    }
                     await this.audit.record(session, {
                         organizationId,
                         actorUserId: auth.user.id,
@@ -756,6 +852,17 @@ export class TeamService {
                     );
                     TeamRules.assertActiveTeam(team.status);
                     TeamRules.assertNotLocked(team.lockedAt);
+                    const edition = await this.resolveEdition(
+                        invitation.organizationId,
+                        invitation.editionId,
+                    );
+                    TeamRules.assertSubmissionsOpen(edition, now);
+                    const division = await this.resolveDivision(
+                        invitation.organizationId,
+                        invitation.editionId,
+                        team.divisionId,
+                    );
+                    const limits = TeamRules.limits(edition, division);
                     await this.repository.lockRegistration(
                         session,
                         invitation.organizationId,
@@ -775,10 +882,13 @@ export class TeamService {
                         session.db,
                         invitation.teamId,
                     );
-                    TeamRules.assertCapacity(memberCount, {
-                        min: 1,
-                        max: invitation.maxMembers,
-                    });
+                    TeamRules.assertCapacity(memberCount, limits);
+                    if (team.maxMembers !== limits.max) {
+                        await this.repository.update(session, invitation.teamId, {
+                            maxMembers: limits.max,
+                            updatedAt: now,
+                        });
+                    }
                     await this.repository.insertMember(session, {
                         organizationId: invitation.organizationId,
                         teamId: invitation.teamId,
@@ -1022,6 +1132,8 @@ export class TeamService {
                 }
                 TeamRules.assertNotRemovingCaptain(team.captainUserId, targetUserId);
                 TeamRules.assertNotLocked(team.lockedAt);
+                const edition = await this.resolveEdition(organizationId, team.editionId);
+                TeamRules.assertSubmissionsOpen(edition, this.clock.now());
                 const removed = await this.repository.removeMember(
                     session,
                     teamId,
@@ -1087,6 +1199,8 @@ export class TeamService {
                     isOrganizer(organizationRole),
                 );
                 TeamRules.assertActiveTeam(team.status);
+                const edition = await this.resolveEdition(organizationId, team.editionId);
+                TeamRules.assertSubmissionsOpen(edition, this.clock.now());
                 if (team.captainUserId === targetUserId) {
                     return;
                 }
@@ -1170,6 +1284,8 @@ export class TeamService {
                     throw new NotFoundError("The team was not found.");
                 }
                 TeamRules.assertNotLocked(team.lockedAt);
+                const edition = await this.resolveEdition(organizationId, team.editionId);
+                TeamRules.assertSubmissionsOpen(edition, this.clock.now());
                 if (team.captainUserId === auth.user.id) {
                     const memberCount = await this.repository.countMembers(session.db, teamId);
                     TeamRules.assertCaptainMayLeave(memberCount);
@@ -1253,6 +1369,37 @@ export class TeamService {
     }
 
     /**
+     * Force deletion cascades member and invitation rows. Submissions,
+     * projects, and participants keep their history with `teamId` cleared by
+     * their foreign keys, so nothing is deleted outside this capability.
+     */
+    private async forceDeleteTeamRow(
+        session: DatabaseSession,
+        team: TeamRow,
+        actor: { readonly userId: string; readonly ip: string | null },
+    ): Promise<void> {
+        const memberCount = await this.repository.countMembers(session.db, team.id);
+        const deleted = await this.repository.delete(
+            session,
+            team.organizationId,
+            team.editionId,
+            team.id,
+        );
+        if (!deleted) {
+            throw new NotFoundError("The team was not found in this edition.");
+        }
+        await this.audit.record(session, {
+            organizationId: team.organizationId,
+            actorUserId: actor.userId,
+            action: "team.force_deleted",
+            entityType: "team",
+            entityId: team.id,
+            metadata: { name: team.name, editionId: team.editionId, memberCount },
+            ip: actor.ip,
+        });
+    }
+
+    /**
      * Disbanding keeps the team row and its history but ends participation:
      * pending invitations are revoked and every member is released.
      */
@@ -1269,6 +1416,8 @@ export class TeamService {
             team.id,
         );
         TeamRules.assertCanDisband(submissionCount > 0);
+        const edition = await this.resolveEdition(team.organizationId, team.editionId);
+        TeamRules.assertSubmissionsOpen(edition, this.clock.now());
         const members = await this.repository.members(session.db, team.id);
         await this.repository.update(session, team.id, {
             status: "disbanded",
@@ -1383,6 +1532,7 @@ function toDetail(
         members: members.map((member) => ({
             userId: member.userId,
             displayName: member.displayName,
+            email: member.email,
             avatarUrl: member.avatarUrl,
             role: member.role,
             joinedAt: member.joinedAt.toISOString(),

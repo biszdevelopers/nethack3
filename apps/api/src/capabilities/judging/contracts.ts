@@ -3,6 +3,7 @@ import type {
     Evaluation,
     JudgeAssignment,
     JudgingResult,
+    ScoreCurve,
     TeamFeedbackEntry,
 } from "@nethack/contracts";
 
@@ -23,6 +24,8 @@ export interface JudgingContract {
     countSubmittedEvaluations(organizationId: string, editionId: string): Promise<number>;
     countOpenFlags(organizationId: string, editionId: string): Promise<number>;
     getEvaluation(organizationId: string, assignmentId: string): Promise<Evaluation | null>;
+    /** The edition's presentation curve, or the identity default when unset. */
+    getScoreCurve(organizationId: string, editionId: string): Promise<ScoreCurve>;
     /**
      * Anonymous submitted feedback for a team. Returns an empty list until at
      * least three submitted evaluations exist for the team's submissions.
