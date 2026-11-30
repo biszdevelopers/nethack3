@@ -41,6 +41,7 @@ The authentication integration must use the following environment variables. Sec
 | `BASIS_AUTH_RESOURCE_SECRET` | Yes for backchannel and internal API use | Resource secret used for webhook proof and internal API authentication |
 | `BASIS_AUTH_REDIRECT_URI` | Yes | Exact registered callback URI |
 | `BASIS_AUTH_INTERNAL_URL` | Only when calling the internal API | Private or loopback base URL for the Basis Auth internal listener |
+| `INITIAL_ADMIN_EMAILS` | No | Comma-separated emails elevated to global administrator on first sign-in; used to bootstrap an empty deployment |
 
 Validation requirements:
 
@@ -49,6 +50,10 @@ Validation requirements:
 - `BASIS_AUTH_CLIENT_SECRET` and `BASIS_AUTH_RESOURCE_SECRET` must be treated as credentials with the same care as database passwords.
 - Configuration is validated at startup. The process must fail to start when a required value is missing or malformed.
 - Separate registrations and secrets are required for each environment.
+
+The login start sets a short-lived `HttpOnly` flow cookie scoped to `/api/v1/auth` that contains the authorization `state`. The callback must present that cookie, and a callback without it is rejected as `login_failed`. This binds the callback to the browser that started the flow and prevents an attacker from handing a victim a callback URL for the attacker's authorization code.
+
+On a fresh deployment with no global administrators, set `INITIAL_ADMIN_EMAILS` to the operator addresses that must bootstrap the platform. A matching account is elevated when it signs in. Remove an address from the list before demoting that account; the grant is not removed automatically.
 
 ## 4. Discovery and key handling
 

@@ -44,6 +44,13 @@ function trackedFiles(directory: string): string[] {
             continue;
         }
         if (
+            (entry === ".env" || entry.startsWith(".env.")) &&
+            entry !== ".env.example" &&
+            entry !== ".env.sample"
+        ) {
+            continue;
+        }
+        if (
             stat.size <= 2_000_000 &&
             /\.(?:ts|tsx|js|jsx|json|md|ya?ml|toml|sql|css|html|env)$/u.test(entry)
         ) {

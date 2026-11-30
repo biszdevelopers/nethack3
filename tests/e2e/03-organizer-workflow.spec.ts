@@ -230,6 +230,37 @@ test.describe("organizer workflow", () => {
         await expectToast(page, "Edition published");
     });
 
+    test("deletes an empty edition from the danger zone", async ({ page }) => {
+        test.setTimeout(180_000);
+        const slug = `e2e-delete-${String(Date.now())}`;
+        const editionName = "E2E Deletable Edition";
+
+        await signIn(page, USERS.organizer);
+        await page.goto("/competitions/manage");
+        await expect(
+            page.getByRole("heading", { name: "Competition management", level: 1 }),
+        ).toBeVisible();
+
+        const form = page
+            .getByRole("button", { name: "Create edition" })
+            .locator("xpath=ancestor::form");
+        await chooseOption(form.getByLabel("Series"), "E2E Series");
+        await form.getByLabel("Edition name").fill(editionName);
+        await form.getByLabel("Slug").fill(slug);
+        await form.getByRole("button", { name: "Create edition" }).click();
+        await expectToast(page, "Edition created");
+        await page.waitForURL(/[?&]edition=[0-9a-f-]{36}/);
+        await expect(page.getByRole("heading", { name: editionName, level: 2 })).toBeVisible();
+
+        await page.getByRole("button", { name: "Delete edition" }).click();
+        const dialog = page.getByRole("dialog", { name: "Delete edition" });
+        await expect(dialog).toBeVisible();
+        await dialog.getByLabel("Edition slug").fill(slug);
+        await dialog.getByRole("button", { name: "Delete edition" }).click();
+        await expectToast(page, "Edition deleted");
+        await expect(page).not.toHaveURL(/[?&]edition=/);
+    });
+
     test("edits a team profile as an organizer", async ({ page }) => {
         await signIn(page, USERS.organizer);
         await page.goto(`/teams/${FIXTURE.disposableTeamId}`);

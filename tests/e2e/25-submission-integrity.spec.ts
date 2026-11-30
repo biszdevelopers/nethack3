@@ -81,6 +81,11 @@ test.describe("submission integrity", () => {
         await test.step("the rules acknowledgement is required before saving a version", async () => {
             await page.getByLabel("Version title").fill("E2E Integrity v1");
             await page.getByLabel("Summary").fill("First submitted integrity version.");
+            await page
+                .getByLabel("Description")
+                .fill(
+                    "An integrity description that is comfortably longer than thirty characters.",
+                );
             await page.getByRole("checkbox", { name: "Submit this version for review" }).check();
             await page.getByRole("button", { name: "Save version" }).click();
             await expect(

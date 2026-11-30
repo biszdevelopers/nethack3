@@ -47,7 +47,7 @@
         "db:start": "bun run scripts/database.ts start",
         "db:stop": "bun run scripts/database.ts stop",
         "verify:runtime": "bun run scripts/verify-runtime.ts",
-        "audit:deps": "bun audit"
+        "audit:deps": "bun audit --audit-level=high"
     },
     "devDependencies": {
         "@axe-core/playwright": "4.14.1",

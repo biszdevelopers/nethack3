@@ -11,8 +11,10 @@ function productionEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEn
         SITE_ORIGIN: "https://www.nethack.example",
         ASSET_ORIGIN: "https://assets.nethack.example",
         BASIS_AUTH_ISSUER: "https://auth.nethack.example",
+        BASIS_AUTH_CLIENT_ID: "nethack-production-client",
         BASIS_AUTH_CLIENT_SECRET: "a-production-secret-value",
         BASIS_AUTH_REDIRECT_URI: "https://api.nethack.example/api/v1/auth/callback",
+        BASIS_AUTH_POST_LOGOUT_REDIRECT_URI: "https://app.nethack.example/",
         SESSION_ENCRYPTION_KEYS: KEY,
         ...overrides,
     };
@@ -32,6 +34,37 @@ describe("loadConfiguration", () => {
                 productionEnv({ BASIS_AUTH_CLIENT_SECRET: "nethack-dev-secret-value" }),
             ),
         ).toThrow(/development Basis Auth client secret/);
+    });
+
+    it("rejects the development client ID in production", () => {
+        expect(() =>
+            loadConfiguration(productionEnv({ BASIS_AUTH_CLIENT_ID: "nethack-dev" })),
+        ).toThrow(/development Basis Auth client ID/);
+    });
+
+    it("requires HTTPS for the post-logout redirect in production", () => {
+        expect(() =>
+            loadConfiguration(
+                productionEnv({
+                    BASIS_AUTH_POST_LOGOUT_REDIRECT_URI: "http://app.nethack.example/",
+                }),
+            ),
+        ).toThrow(/BASIS_AUTH_POST_LOGOUT_REDIRECT_URI must use HTTPS/);
+    });
+
+    it("rejects redirect URIs with fragments or credentials", () => {
+        expect(() =>
+            loadConfiguration(
+                productionEnv({ BASIS_AUTH_REDIRECT_URI: "https://api.nethack.example/cb#token" }),
+            ),
+        ).toThrow(/cannot contain a fragment/);
+        expect(() =>
+            loadConfiguration(
+                productionEnv({
+                    BASIS_AUTH_REDIRECT_URI: "https://user:pass@api.nethack.example/cb",
+                }),
+            ),
+        ).toThrow(/cannot contain credentials/);
     });
 
     it("rejects insecure origins in production", () => {
@@ -58,6 +91,14 @@ describe("loadConfiguration", () => {
         expect(() =>
             loadConfiguration(productionEnv({ BASIS_AUTH_ALLOW_INSECURE_HTTP: "true" })),
         ).toThrow(/forbidden in production/);
+    });
+
+    it("parses the initial administrator allowlist", () => {
+        const config = loadConfiguration({
+            NODE_ENV: "development",
+            INITIAL_ADMIN_EMAILS: " Admin@Example.com , second@example.com,admin@example.com ",
+        });
+        expect(config.initialAdminEmails).toEqual(["admin@example.com", "second@example.com"]);
     });
 
     it("returns a frozen configuration", () => {

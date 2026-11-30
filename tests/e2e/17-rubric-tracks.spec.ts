@@ -165,7 +165,7 @@ test.describe("rubric tracks, templates, versions, and the score curve", () => {
                 await expect(
                     judgePage.getByText("Write at least 20 characters of feedback after trimming."),
                 ).toBeVisible();
-                await expect(judgePage.getByRole("button", { name: "Save draft" })).toBeDisabled();
+                await expect(judgePage.getByRole("button", { name: "Save draft" })).toBeEnabled();
                 await judgePage.getByLabel("Overall comment").fill("Clear and useful feedback.");
             });
 

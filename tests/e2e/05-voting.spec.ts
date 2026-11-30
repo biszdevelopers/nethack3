@@ -179,6 +179,48 @@ test.describe("voting", () => {
         }
     });
 
+    test("edits, reopens, and deletes a voting round with no ballots", async ({ page }) => {
+        test.setTimeout(240_000);
+        const roundName = "E2E Round Lifecycle";
+        const renamed = "E2E Round Lifecycle Renamed";
+        await signIn(page, USERS.organizer);
+        await page.goto("/voting");
+        await chooseOption(page.getByLabel("Competition edition"), FIXTURE.editionName);
+        const form = page
+            .getByRole("button", { name: "Create round" })
+            .locator("xpath=ancestor::form");
+        await form.getByLabel("Name").fill(roundName);
+        await form.getByRole("button", { name: "Create round" }).click();
+        await expectToast(page, "Voting round created");
+
+        const row = page.getByRole("row", { name: new RegExp(roundName) });
+        await row.getByRole("button", { name: "Edit" }).click();
+        const editDialog = page.getByRole("dialog");
+        await expect(editDialog).toBeVisible();
+        await editDialog.getByLabel("Name").fill(renamed);
+        await editDialog.getByRole("button", { name: "Save changes" }).click();
+        await expectToast(page, "Voting round updated");
+
+        const renamedRow = page.getByRole("row", { name: new RegExp(renamed) });
+        await renamedRow.getByRole("button", { name: "Open" }).click();
+        await expectToast(page, "Round opened");
+        await renamedRow.getByRole("button", { name: "Close" }).click();
+        await expectToast(page, "Round closed");
+
+        await renamedRow.getByRole("button", { name: "Reopen" }).click();
+        const reopenDialog = page.getByRole("alertdialog", { name: "Reopen voting" });
+        await expect(reopenDialog).toBeVisible();
+        await reopenDialog.getByRole("button", { name: "Reopen round" }).click();
+        await expectToast(page, "Round reopened");
+
+        await renamedRow.getByRole("button", { name: "Delete" }).click();
+        const deleteDialog = page.getByRole("alertdialog", { name: "Delete voting round" });
+        await expect(deleteDialog).toBeVisible();
+        await deleteDialog.getByRole("button", { name: "Delete round" }).click();
+        await expectToast(page, "Voting round deleted");
+        await expect(page.getByRole("row", { name: new RegExp(renamed) })).toHaveCount(0);
+    });
+
     test("shows an eligible participant only same-division projects from other teams", async ({
         page,
         browser,

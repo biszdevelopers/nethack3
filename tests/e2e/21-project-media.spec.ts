@@ -21,13 +21,21 @@ test.describe("project media and AI-use disclosure", () => {
     test.afterAll(async () => {
         await ownerTenantQuery(
             FIXTURE.organizationId,
-            "update competition_editions set status = 'voting' where id = $1",
+            "update competition_editions set status = 'voting', starts_at = now() + interval '21 days', ends_at = now() + interval '23 days' where id = $1",
             [FIXTURE.editionId],
         );
     });
     test("creates, publishes, and exposes the video and AI-use disclosure", async ({ page }) => {
         test.setTimeout(240_000);
         const projectTitle = `E2E Media Project ${String(test.info().retry)}`;
+
+        // Project creation follows the submission window, and this fixture
+        // edition is seeded in voting, so open the window for the journey.
+        await ownerTenantQuery(
+            FIXTURE.organizationId,
+            "update competition_editions set status = 'active', starts_at = now() - interval '1 day', ends_at = now() + interval '1 day' where id = $1",
+            [FIXTURE.editionId],
+        );
 
         await signIn(page, AUTHOR);
 
