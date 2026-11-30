@@ -19,11 +19,18 @@ import {
     CardDescription,
     CardHeader,
     CardTitle,
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
     EmptyState,
     Form,
     FormField,
     Input,
     KeyValue,
+    Label,
     LoadingBlock,
     NumberInput,
     PageHeader,
@@ -66,6 +73,8 @@ import {
     useCreateEdition,
     useCreateMilestone,
     useCreateSeries,
+    useDeleteEdition,
+    useDeleteSeries,
     useDivisions,
     useEdition,
     useEditionLifecycle,
@@ -284,6 +293,11 @@ export function CompetitionAdminPage(): ReactNode {
     );
     const createDivision = useCreateDivision(organizationId);
     const createMilestone = useCreateMilestone(organizationId);
+    const deleteSeries = useDeleteSeries(organizationId);
+    const deleteEdition = useDeleteEdition(organizationId);
+    const [deleteSeriesId, setDeleteSeriesId] = useState("");
+    const [pendingDeletion, setPendingDeletion] = useState<"series" | "edition" | null>(null);
+    const [confirmationSlug, setConfirmationSlug] = useState("");
 
     const seriesForm = useForm<SeriesForm>({
         resolver: zodResolver(seriesSchema),
@@ -691,6 +705,49 @@ export function CompetitionAdminPage(): ReactNode {
                 },
             },
         );
+    };
+
+    const onDeleteSeries = (): void => {
+        if (deleteSeriesId.length === 0) {
+            return;
+        }
+        deleteSeries.mutate(deleteSeriesId, {
+            onSuccess: () => {
+                setPendingDeletion(null);
+                setDeleteSeriesId("");
+                toast({ title: "Competition series deleted", tone: "success" });
+            },
+            onError: (error) => {
+                toast({
+                    title: "Could not delete the series",
+                    description: describeError(error),
+                    tone: "critical",
+                });
+            },
+        });
+    };
+
+    const onDeleteEdition = (): void => {
+        if (editionData === null) {
+            return;
+        }
+        deleteEdition.mutate(editionData.id, {
+            onSuccess: () => {
+                setPendingDeletion(null);
+                setConfirmationSlug("");
+                const params = new URLSearchParams(searchParams);
+                params.delete("edition");
+                setSearchParams(params, { replace: true });
+                toast({ title: "Edition deleted", tone: "success" });
+            },
+            onError: (error) => {
+                toast({
+                    title: "Could not delete the edition",
+                    description: describeError(error),
+                    tone: "critical",
+                });
+            },
+        });
     };
 
     return (
@@ -1832,6 +1889,187 @@ export function CompetitionAdminPage(): ReactNode {
                     </div>
                 </section>
             )}
+
+            <section
+                className="flex flex-col gap-4 border-t border-line pt-6"
+                aria-labelledby="danger-zone-heading"
+            >
+                <div className="flex flex-col gap-1">
+                    <h2 id="danger-zone-heading" className="text-lg font-bold tracking-tight">
+                        Danger zone
+                    </h2>
+                    <p className="text-sm text-ink-muted">
+                        Deletions are permanent. An edition can only be deleted while it is not
+                        running and holds no teams, registrations, submissions, results, or awards.
+                    </p>
+                </div>
+
+                <div className="grid gap-6 lg:grid-cols-2">
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Delete a competition series</CardTitle>
+                            <CardDescription>
+                                A series can only be deleted when it has no editions.
+                            </CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                            <div className="flex flex-col gap-3">
+                                <Select
+                                    label="Series"
+                                    options={seriesItems.map((item) => ({
+                                        value: item.id,
+                                        label: item.name,
+                                    }))}
+                                    value={deleteSeriesId}
+                                    onValueChange={setDeleteSeriesId}
+                                    placeholder="Select a series"
+                                    disabled={seriesItems.length === 0}
+                                />
+                                <div>
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        color="critical"
+                                        disabled={deleteSeriesId.length === 0}
+                                        onClick={() => {
+                                            setPendingDeletion("series");
+                                        }}
+                                    >
+                                        Delete series
+                                    </Button>
+                                </div>
+                            </div>
+                        </CardContent>
+                    </Card>
+
+                    <Card>
+                        <CardHeader>
+                            <CardTitle>Delete this edition</CardTitle>
+                            <CardDescription>
+                                {editionData === null
+                                    ? "Select an edition to delete it."
+                                    : `Removes ${editionData.name} and its divisions, milestones, and rubrics.`}
+                            </CardDescription>
+                        </CardHeader>
+                        <CardContent className="flex flex-col gap-3">
+                            <p className="text-sm text-ink-muted">
+                                {editionData === null
+                                    ? "No edition selected."
+                                    : `${statusLabel(editionData.status)} · ${String(editionData.registrationCount)} registrations · ${String(editionData.teamCount)} teams · ${String(editionData.submissionCount)} submissions`}
+                            </p>
+                            <div>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    color="critical"
+                                    disabled={editionData === null}
+                                    onClick={() => {
+                                        setConfirmationSlug("");
+                                        setPendingDeletion("edition");
+                                    }}
+                                >
+                                    Delete edition
+                                </Button>
+                            </div>
+                        </CardContent>
+                    </Card>
+                </div>
+            </section>
+
+            <Dialog
+                open={pendingDeletion === "series"}
+                onOpenChange={(open) => {
+                    if (!open && !deleteSeries.isPending) {
+                        setPendingDeletion(null);
+                    }
+                }}
+            >
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Delete competition series</DialogTitle>
+                        <DialogDescription>
+                            {seriesItems.find((item) => item.id === deleteSeriesId)?.name ??
+                                "This series"}{" "}
+                            is deleted permanently. The server refuses the delete while any edition
+                            still belongs to the series.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={deleteSeries.isPending}
+                            onClick={() => {
+                                setPendingDeletion(null);
+                            }}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="button"
+                            color="critical"
+                            loading={deleteSeries.isPending}
+                            onClick={onDeleteSeries}
+                        >
+                            Delete series
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog
+                open={pendingDeletion === "edition"}
+                onOpenChange={(open) => {
+                    if (!open && !deleteEdition.isPending) {
+                        setPendingDeletion(null);
+                        setConfirmationSlug("");
+                    }
+                }}
+            >
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Delete edition</DialogTitle>
+                        <DialogDescription>
+                            This permanently removes the edition and the rows that cascade from it.
+                            Type the edition slug to confirm.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="flex flex-col gap-2">
+                        <Label htmlFor="delete-edition-confirmation">Edition slug</Label>
+                        <Input
+                            id="delete-edition-confirmation"
+                            value={confirmationSlug}
+                            autoComplete="off"
+                            onChange={(event) => {
+                                setConfirmationSlug(event.target.value);
+                            }}
+                        />
+                        <p className="text-sm text-ink-muted">Slug: {editionData?.slug ?? ""}</p>
+                    </div>
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            disabled={deleteEdition.isPending}
+                            onClick={() => {
+                                setPendingDeletion(null);
+                                setConfirmationSlug("");
+                            }}
+                        >
+                            Cancel
+                        </Button>
+                        <Button
+                            type="button"
+                            color="critical"
+                            disabled={editionData === null || confirmationSlug !== editionData.slug}
+                            loading={deleteEdition.isPending}
+                            onClick={onDeleteEdition}
+                        >
+                            Delete edition
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             <AlertDialog
                 open={lifecycleConfirmation !== null}

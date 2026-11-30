@@ -12,6 +12,7 @@ import {
     Badge,
     Button,
     Card,
+    Checkbox,
     Dialog,
     DialogContent,
     DialogDescription,
@@ -37,6 +38,7 @@ import { useOrganizerEditions } from "../capabilities/competitions/hooks.js";
 import {
     useAdministrationTeams,
     useDeleteAdministrationTeam,
+    useDeleteAdministrationTeams,
     useReopenAdministrationSubmission,
     useUpdateAdministrationTeamStatus,
 } from "../capabilities/administration/hooks.js";
@@ -74,9 +76,12 @@ export function AdminTeamsPage(): ReactNode {
     const teams = useAdministrationTeams(organizationId, editionId, canManage);
     const updateStatus = useUpdateAdministrationTeamStatus(organizationId, editionId);
     const deleteTeam = useDeleteAdministrationTeam(organizationId, editionId);
+    const deleteTeams = useDeleteAdministrationTeams(organizationId, editionId);
     const reopenSubmission = useReopenAdministrationSubmission(organizationId, editionId);
 
     const [pendingDelete, setPendingDelete] = useState<AdministrationTeam | null>(null);
+    const [pendingBulkDelete, setPendingBulkDelete] = useState<readonly string[] | null>(null);
+    const [selectedTeamIds, setSelectedTeamIds] = useState<readonly string[]>([]);
     const [pendingReopen, setPendingReopen] = useState<PendingReopen | null>(null);
     const [pendingStatus, setPendingStatus] = useState<PendingStatus | null>(null);
     const [reasonDraft, setReasonDraft] = useState("");
@@ -198,6 +203,28 @@ export function AdminTeamsPage(): ReactNode {
         }
     };
 
+    const onBulkDelete = async (): Promise<void> => {
+        if (pendingBulkDelete === null) {
+            return;
+        }
+        try {
+            await deleteTeams.mutateAsync(pendingBulkDelete);
+            toast({
+                title: "Teams deleted",
+                description: `${String(pendingBulkDelete.length)} teams removed.`,
+                tone: "success",
+            });
+            setPendingBulkDelete(null);
+            setSelectedTeamIds([]);
+        } catch (error) {
+            toast({
+                title: "Could not delete the teams",
+                description: describeError(error),
+                tone: "critical",
+            });
+        }
+    };
+
     const onReopen = async (): Promise<void> => {
         if (pendingReopen === null) {
             return;
@@ -258,8 +285,8 @@ export function AdminTeamsPage(): ReactNode {
                         </div>
                     </Card>
                     <p className="text-xs text-ink-muted">
-                        Withdrawn, disqualified, no show, and disbanded are final statuses, need a
-                        reason, and cannot be reopened.
+                        Status overrides are audited. A disbanded team is final; other statuses can
+                        be corrected by an organizer.
                     </p>
 
                     {editionId === "" ? (
@@ -278,9 +305,44 @@ export function AdminTeamsPage(): ReactNode {
                         />
                     ) : (
                         <Card>
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-3">
+                                <p className="text-xs text-ink-muted">
+                                    {selectedTeamIds.length === 0
+                                        ? "Select teams to delete several at once."
+                                        : `${String(selectedTeamIds.length)} selected`}
+                                </p>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={selectedTeamIds.length === 0 || deleteTeams.isPending}
+                                    onClick={() => setPendingBulkDelete([...selectedTeamIds])}
+                                >
+                                    Delete selected
+                                </Button>
+                            </div>
                             <Table>
                                 <TableHeader>
                                     <TableRow>
+                                        <TableHead className="w-10">
+                                            <Checkbox
+                                                aria-label="Select all teams"
+                                                checked={
+                                                    selectedTeamIds.length === items.length
+                                                        ? true
+                                                        : selectedTeamIds.length > 0
+                                                          ? "indeterminate"
+                                                          : false
+                                                }
+                                                onCheckedChange={(checked) =>
+                                                    setSelectedTeamIds(
+                                                        checked === true
+                                                            ? items.map((team) => team.id)
+                                                            : [],
+                                                    )
+                                                }
+                                            />
+                                        </TableHead>
                                         <TableHead>Team</TableHead>
                                         <TableHead>Track</TableHead>
                                         <TableHead>Status</TableHead>
@@ -293,11 +355,25 @@ export function AdminTeamsPage(): ReactNode {
                                 </TableHeader>
                                 <TableBody>
                                     {items.map((team) => {
-                                        const deletable =
-                                            team.memberCount === 0 && team.submissions.length === 0;
                                         const latestSubmission = team.submissions[0];
+                                        const selected = selectedTeamIds.includes(team.id);
                                         return (
                                             <TableRow key={team.id}>
+                                                <TableCell>
+                                                    <Checkbox
+                                                        aria-label={`Select team ${team.name}`}
+                                                        checked={selected}
+                                                        onCheckedChange={(checked) =>
+                                                            setSelectedTeamIds((current) =>
+                                                                checked === true
+                                                                    ? [...current, team.id]
+                                                                    : current.filter(
+                                                                          (id) => id !== team.id,
+                                                                      ),
+                                                            )
+                                                        }
+                                                    />
+                                                </TableCell>
                                                 <TableCell>
                                                     <span className="font-medium">{team.name}</span>
                                                     <span className="block text-xs text-ink-subtle">
@@ -316,6 +392,9 @@ export function AdminTeamsPage(): ReactNode {
                                                                     {member.role === "captain"
                                                                         ? " (captain)"
                                                                         : ""}
+                                                                    {member.email === null
+                                                                        ? ""
+                                                                        : ` · ${member.email}`}
                                                                 </span>
                                                             ))}
                                                         </span>
@@ -452,14 +531,8 @@ export function AdminTeamsPage(): ReactNode {
                                                             variant="ghost"
                                                             size="sm"
                                                             aria-label={`Delete team ${team.name}`}
-                                                            disabled={
-                                                                !deletable || deleteTeam.isPending
-                                                            }
-                                                            title={
-                                                                deletable
-                                                                    ? "Delete this empty team"
-                                                                    : "Remove all members and submissions before deleting the team"
-                                                            }
+                                                            disabled={deleteTeam.isPending}
+                                                            title="Delete this team, its memberships, and its submissions"
                                                             onClick={() => setPendingDelete(team)}
                                                         >
                                                             Delete
@@ -548,11 +621,26 @@ export function AdminTeamsPage(): ReactNode {
                     }
                 }}
                 title="Delete team"
-                description={`Delete ${pendingDelete?.name ?? "this team"}? Only teams without members or submissions can be deleted. This cannot be undone.`}
+                description={`Delete ${pendingDelete?.name ?? "this team"}, its memberships, and its submissions? Votes and evaluations attached to the team are removed too. This cannot be undone.`}
                 confirmLabel="Delete team"
                 tone="destructive"
                 loading={deleteTeam.isPending}
                 onConfirm={onDelete}
+            />
+
+            <AlertDialog
+                open={pendingBulkDelete !== null}
+                onOpenChange={(open) => {
+                    if (!open) {
+                        setPendingBulkDelete(null);
+                    }
+                }}
+                title="Delete teams"
+                description={`Delete ${String(pendingBulkDelete?.length ?? 0)} selected teams with their memberships and submissions? This cannot be undone.`}
+                confirmLabel="Delete teams"
+                tone="destructive"
+                loading={deleteTeams.isPending}
+                onConfirm={onBulkDelete}
             />
 
             <AlertDialog

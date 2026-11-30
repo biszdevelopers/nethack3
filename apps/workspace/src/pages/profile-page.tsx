@@ -20,7 +20,7 @@ import { formatDate } from "../lib/format.js";
 import { errorMessage } from "../lib/errors.js";
 import { readImageDataUrl, usePublicProfile, useUpdateProfileTheme } from "./profile-theme.js";
 
-const PROFILE_THEME_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+const PROFILE_THEME_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
 
 function initials(name: string): string {
     return name
@@ -78,11 +78,11 @@ export function ProfilePage(): ReactNode {
         }
         setThemeError(null);
         if (!PROFILE_THEME_TYPES.includes(file.type as (typeof PROFILE_THEME_TYPES)[number])) {
-            setThemeError("Choose a PNG, JPEG, or WebP image. SVG is not accepted.");
+            setThemeError("Choose a PNG, JPEG, GIF, or WebP image. SVG is not accepted.");
             return;
         }
         if (file.size > PROFILE_THEME_MAX_BYTES) {
-            setThemeError("The image must be 1 MB or smaller.");
+            setThemeError("The image must be 7 MB or smaller.");
             return;
         }
         setUploading(true);
@@ -207,15 +207,15 @@ export function ProfilePage(): ReactNode {
                             <input
                                 id="profile-theme-image"
                                 type="file"
-                                accept="image/png,image/jpeg,image/webp"
+                                accept="image/png,image/jpeg,image/gif,image/webp"
                                 onChange={(event) => void onFileChange(event)}
                                 disabled={uploading || saveTheme.isPending}
                                 aria-describedby="profile-theme-help"
                                 className="h-10 w-full rounded-md border border-line bg-app px-2 text-xs text-ink-muted file:mr-3 file:h-7 file:rounded-sm file:border-0 file:bg-raised file:px-2 file:text-xs file:text-ink focus-visible:border-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-primary/25"
                             />
                             <p id="profile-theme-help" className="text-xs text-ink-muted">
-                                PNG, JPEG, or WebP up to 1 MB. The image becomes the background of
-                                your public profile.
+                                PNG, JPEG, GIF, or WebP up to 7 MB. The image becomes the background
+                                of your public profile.
                             </p>
                         </div>
 

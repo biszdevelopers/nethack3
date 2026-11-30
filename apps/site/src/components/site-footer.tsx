@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Layers, TerminalSquare } from "lucide-react";
+import { ArrowUpRight, TerminalSquare } from "lucide-react";
 import { Reveal } from "@nethack/ui/motion";
 
 const COPYRIGHT_YEAR = new Date().getFullYear();
@@ -111,10 +111,6 @@ export function SiteFooter(): ReactNode {
                         Sign in with Basis Auth
                         <ArrowUpRight className="size-3" aria-hidden="true" />
                     </a>
-                    <span className="mt-2 inline-flex items-center gap-1.5 text-xs text-ink-subtle">
-                        <Layers className="size-3" aria-hidden="true" />
-                        Built on a capability architecture
-                    </span>
                 </div>
             </Reveal>
         </footer>

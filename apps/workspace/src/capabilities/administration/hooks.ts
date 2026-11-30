@@ -4,6 +4,7 @@ import type {
     DatabaseExportFormat,
     GrantGlobalAdministratorRequest,
     OrganizationRole,
+    PlatformUserListQuery,
     ReopenAdministrationSubmissionRequest,
     RevokeGlobalAdministratorRequest,
     StoredFilePage,
@@ -27,6 +28,7 @@ const administrationKeys = {
             filters.action ?? "",
             filters.entityType ?? "",
             filters.actorUserId ?? "",
+            filters.editionId ?? "",
             filters.cursor ?? "",
         ] as const,
 };
@@ -36,6 +38,35 @@ export function useGlobalAdministrators(enabled: boolean) {
         queryKey: queryKeys.globalAdministrators(),
         queryFn: () => api.administration.globalAdministrators(),
         enabled,
+    });
+}
+
+export function usePlatformUsers(query: PlatformUserListQuery, enabled: boolean) {
+    return useQuery({
+        queryKey: [
+            "administration",
+            "platform-users",
+            query.query ?? "",
+            query.limit ?? 50,
+        ] as const,
+        queryFn: () => api.administration.platformUsers(query),
+        enabled,
+    });
+}
+
+export function useDeletePlatformUsers() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (userIds: readonly string[]) => api.administration.deleteUsers(userIds),
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({
+                    queryKey: ["administration", "platform-users"],
+                }),
+                queryClient.invalidateQueries({ queryKey: queryKeys.globalAdministrators() }),
+                queryClient.invalidateQueries({ queryKey: ["administration", "users"] }),
+            ]);
+        },
     });
 }
 
@@ -78,6 +109,7 @@ export function useAdministrationAudit(
             filters.action ?? "",
             filters.entityType ?? "",
             filters.actorUserId ?? "",
+            filters.editionId ?? "",
             filters.cursor ?? "",
         ],
         queryFn: async () => {
@@ -207,6 +239,34 @@ export function useDeleteAdministrationTeam(
                 throw new Error("Select an edition first.");
             }
             return api.administration.deleteTeam(organizationId, editionId, teamId);
+        },
+        onSuccess: async () => {
+            if (organizationId === null || editionId === null) {
+                return;
+            }
+            await Promise.all([
+                queryClient.invalidateQueries({
+                    queryKey: administrationKeys.teams(organizationId, editionId),
+                }),
+                queryClient.invalidateQueries({
+                    queryKey: administrationKeys.preflight(organizationId, editionId),
+                }),
+            ]);
+        },
+    });
+}
+
+export function useDeleteAdministrationTeams(
+    organizationId: string | null,
+    editionId: string | null,
+) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async (teamIds: readonly string[]) => {
+            if (organizationId === null || editionId === null) {
+                throw new Error("Select an edition first.");
+            }
+            return api.administration.deleteTeams(organizationId, editionId, teamIds);
         },
         onSuccess: async () => {
             if (organizationId === null || editionId === null) {

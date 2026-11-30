@@ -16,6 +16,7 @@ import { QueryErrorState, QueryLoading } from "../../../components/query-state.j
 import { formatDateTime } from "../../../lib/format.js";
 import { humanizeStatus, statusBadgeTone } from "../../../lib/status.js";
 import { useEdition } from "../../competitions/hooks/use-competitions.js";
+import { useTeam } from "../../teams/hooks/use-teams.js";
 import { AddProjectMemberForm } from "../components/add-project-member-form.js";
 import { ProjectEditForm } from "../components/project-edit-form.js";
 import { ProjectFiles } from "../components/project-files.js";
@@ -28,6 +29,7 @@ export function ProjectDetailPage(): ReactNode {
     const session = useSession();
     const project = useProject(projectId ?? null);
     const edition = useEdition(project.data?.editionId ?? null);
+    const team = useTeam(project.data?.teamId ?? null);
 
     if (membership === null) {
         return <OrganizationRequired />;
@@ -52,7 +54,12 @@ export function ProjectDetailPage(): ReactNode {
         userId === null
             ? null
             : (detail.members.find((member) => member.userId === userId)?.role ?? null);
-    const canEdit = isOrganizer || detail.ownerUserId === userId || memberRole === "owner";
+    const isTeamMember =
+        userId !== null && (team.data?.members.some((member) => member.userId === userId) ?? false);
+    const canEdit =
+        isOrganizer || detail.ownerUserId === userId || memberRole !== null || isTeamMember;
+    const canPublish = isOrganizer || detail.ownerUserId === userId || memberRole === "owner";
+    const canManageMembers = isOrganizer || detail.ownerUserId === userId || memberRole !== null;
     const canUploadFiles = isOrganizer || detail.ownerUserId === userId || memberRole !== null;
 
     return (
@@ -78,7 +85,7 @@ export function ProjectDetailPage(): ReactNode {
                         <Badge tone={statusBadgeTone(detail.status)} size="md">
                             {humanizeStatus(detail.status)}
                         </Badge>
-                        {canEdit && detail.status === "draft" ? (
+                        {canPublish && detail.status === "draft" ? (
                             <PublishProjectButton projectId={detail.id} />
                         ) : null}
                     </div>
@@ -282,7 +289,9 @@ export function ProjectDetailPage(): ReactNode {
                                     </li>
                                 ))}
                             </ul>
-                            {canEdit ? <AddProjectMemberForm projectId={detail.id} /> : null}
+                            {canManageMembers ? (
+                                <AddProjectMemberForm projectId={detail.id} />
+                            ) : null}
                         </CardContent>
                     </Card>
 

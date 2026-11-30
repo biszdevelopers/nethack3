@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { ArrowRight, FolderGit2, GitBranch, Sparkles } from "lucide-react";
+import { ArrowRight, Award, FolderGit2, GitBranch, Sparkles } from "lucide-react";
 import {
     Badge,
     Button,
@@ -12,6 +12,7 @@ import {
 } from "@nethack/ui/static";
 import { Reveal, StaggerReveal, Tilt } from "@nethack/ui/motion";
 import { getCompetitions, getAllProjects } from "../../lib/public-api";
+import { getPublicResults } from "../../lib/recognition-api";
 import { safeExternalUrl } from "./project-links";
 
 export const metadata = {
@@ -45,6 +46,28 @@ export default async function ProjectsPage({
     }
 
     const query = q.trim().toLowerCase();
+    const competitionSlugs = [...new Set(projects.map((project) => project.competitionSlug))];
+    const publishedResults = await Promise.all(
+        competitionSlugs.map((slug) => getPublicResults(slug).catch(() => null)),
+    );
+    const rankByProjectId = new Map<string, number>();
+    const awardsByProjectId = new Map<string, { id: string; name: string }[]>();
+    for (const results of publishedResults) {
+        if (results === null) {
+            continue;
+        }
+        for (const entry of results.judgingEntries) {
+            if (entry.rank !== null) {
+                rankByProjectId.set(entry.projectId, entry.rank);
+            }
+            if (entry.awards.length > 0) {
+                awardsByProjectId.set(
+                    entry.projectId,
+                    entry.awards.map((award) => ({ id: award.id, name: award.name })),
+                );
+            }
+        }
+    }
     const divisions = [
         ...new Set(
             projects.flatMap((project) =>
@@ -52,21 +75,27 @@ export default async function ProjectsPage({
             ),
         ),
     ].sort((left, right) => left.localeCompare(right));
-    const visibleProjects = projects.filter((project) => {
-        if (division.length > 0 && project.divisionName !== division) {
-            return false;
-        }
-        if (query.length === 0) {
-            return true;
-        }
-        return [
-            project.title,
-            project.summary,
-            project.teamName ?? "",
-            project.descriptionMarkdown,
-            ...project.tags,
-        ].some((value) => value.toLowerCase().includes(query));
-    });
+    const visibleProjects = projects
+        .filter((project) => {
+            if (division.length > 0 && project.divisionName !== division) {
+                return false;
+            }
+            if (query.length === 0) {
+                return true;
+            }
+            return [
+                project.title,
+                project.summary,
+                project.teamName ?? "",
+                project.descriptionMarkdown,
+                ...project.tags,
+            ].some((value) => value.toLowerCase().includes(query));
+        })
+        .toSorted(
+            (left, right) =>
+                (rankByProjectId.get(left.id) ?? Number.MAX_SAFE_INTEGER) -
+                (rankByProjectId.get(right.id) ?? Number.MAX_SAFE_INTEGER),
+        );
 
     return (
         <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-8 px-4 py-10 sm:px-6 md:py-14 lg:px-8">
@@ -174,6 +203,8 @@ export default async function ProjectsPage({
                     <StaggerReveal className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                         {visibleProjects.map((project) => {
                             const videoUrl = safeExternalUrl(project.videoUrl);
+                            const rank = rankByProjectId.get(project.id) ?? null;
+                            const awards = awardsByProjectId.get(project.id) ?? [];
                             return (
                                 <Tilt key={project.id}>
                                     <Card hoverable className="h-full bg-panel/80">
@@ -187,9 +218,16 @@ export default async function ProjectsPage({
                                                     {project.competitionName}
                                                 </span>
                                             </div>
-                                            <CardTitle className="text-lg">
-                                                {project.title}
-                                            </CardTitle>
+                                            <div className="flex flex-wrap items-center gap-2">
+                                                <CardTitle className="text-lg">
+                                                    {project.title}
+                                                </CardTitle>
+                                                {rank === null ? null : (
+                                                    <Badge variant="soft" color="primary" size="sm">
+                                                        Rank #{String(rank)}
+                                                    </Badge>
+                                                )}
+                                            </div>
                                         </CardHeader>
                                         <CardContent className="flex flex-col gap-3">
                                             <p className="line-clamp-3 text-sm text-ink-muted">
@@ -202,6 +240,24 @@ export default async function ProjectsPage({
                                                     </Badge>
                                                 ))}
                                             </div>
+                                            {awards.length === 0 ? null : (
+                                                <div className="flex flex-wrap gap-1.5">
+                                                    {awards.map((award) => (
+                                                        <Badge
+                                                            key={award.id}
+                                                            variant="soft"
+                                                            color="primary"
+                                                            size="sm"
+                                                        >
+                                                            <Award
+                                                                className="mr-1 size-3"
+                                                                aria-hidden="true"
+                                                            />
+                                                            {award.name}
+                                                        </Badge>
+                                                    ))}
+                                                </div>
+                                            )}
                                             {project.aiDisclosure.trim().length === 0 ? null : (
                                                 <p className="line-clamp-2 text-xs text-ink-subtle">
                                                     <span className="text-ink-muted">AI use:</span>{" "}

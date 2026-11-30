@@ -103,6 +103,57 @@ export function useCreateSeries(organizationId: string | null) {
     });
 }
 
+export function useDeleteSeries(organizationId: string | null) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async (seriesId: string) => {
+            if (organizationId === null) {
+                throw new Error("Select an organization first.");
+            }
+            return competitionsApi.deleteSeries(organizationId, seriesId);
+        },
+        onSuccess: async () => {
+            await Promise.all([
+                queryClient.invalidateQueries({
+                    queryKey: queryKeys.series(organizationId ?? "none"),
+                }),
+                queryClient.invalidateQueries({ queryKey: ["competitions"] }),
+            ]);
+        },
+    });
+}
+
+/**
+ * Deleting an edition cascades, so the request is guarded server-side and the
+ * failure message is shown as-is. The organizer report drives the edition
+ * picker, so it is refreshed together with the public listing.
+ */
+export function useDeleteEdition(organizationId: string | null) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async (editionId: string) => {
+            if (organizationId === null) {
+                throw new Error("Select an organization first.");
+            }
+            return api.administration.deleteEdition(organizationId, editionId);
+        },
+        onSuccess: async () => {
+            if (organizationId === null) {
+                return;
+            }
+            await Promise.all([
+                queryClient.invalidateQueries({
+                    queryKey: queryKeys.reports(organizationId),
+                }),
+                queryClient.invalidateQueries({ queryKey: ["competitions"] }),
+                queryClient.invalidateQueries({
+                    queryKey: queryKeys.publicCompetitions(),
+                }),
+            ]);
+        },
+    });
+}
+
 export function useCreateEdition(organizationId: string | null) {
     const queryClient = useQueryClient();
     return useMutation({

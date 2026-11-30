@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { BookOpen, GitPullRequest, Scale, Shield, Terminal } from "lucide-react";
+import { BookOpen, ExternalLink, GitPullRequest, Scale, Shield, Terminal } from "lucide-react";
 import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from "@nethack/ui/static";
 import { Reveal, StaggerReveal } from "@nethack/ui/motion";
 
@@ -150,6 +150,26 @@ export default function ContributingPage(): ReactNode {
 
             <StaggerReveal className="flex flex-wrap gap-2 rounded-lg border border-line bg-panel/60 p-5">
                 <Button asChild variant="outline" color="neutral" size="sm">
+                    <a
+                        href="https://github.com/biszdevelopers/nethack"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        <ExternalLink className="size-3.5" aria-hidden="true" />
+                        Repository
+                    </a>
+                </Button>
+                <Button asChild variant="outline" color="neutral" size="sm">
+                    <a
+                        href="https://github.com/biszdevelopers/nethack/issues"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        <ExternalLink className="size-3.5" aria-hidden="true" />
+                        Issues
+                    </a>
+                </Button>
+                <Button asChild variant="subtle" color="neutral" size="sm">
                     <Link href="/contact">Contact guidance</Link>
                 </Button>
                 <Button asChild variant="subtle" color="neutral" size="sm">

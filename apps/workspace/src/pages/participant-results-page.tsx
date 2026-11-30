@@ -33,17 +33,52 @@ function CertificateLink({ teamId }: { readonly teamId: string }): ReactNode {
     );
 }
 
-function ScoreLabel({ score }: { readonly score: number | null }): ReactNode {
-    return score === null ? null : (
-        <span className="text-sm tabular-nums text-ink">{score.toFixed(2)} / 100</span>
+function ResultScore({
+    averageScore,
+    displayScore,
+    curveLabel,
+}: {
+    readonly averageScore: number | null;
+    readonly displayScore: number | null;
+    readonly curveLabel: string;
+}): ReactNode {
+    if (averageScore === null && displayScore === null) {
+        return null;
+    }
+    return (
+        <span className="flex flex-wrap items-baseline gap-2 text-sm tabular-nums text-ink">
+            <span>
+                Judge average{" "}
+                {averageScore === null ? "not available" : `${averageScore.toFixed(2)} / 100`}
+            </span>
+            {displayScore === null ? null : (
+                <span className="text-ink-muted">
+                    Display {displayScore.toFixed(2)} / 100 ({curveLabel})
+                </span>
+            )}
+        </span>
     );
 }
 
 function FeedbackBlock({
     feedback,
+    withheld,
+    threshold,
 }: {
     readonly feedback: MyResults["past"][number]["feedback"];
+    readonly withheld: boolean;
+    readonly threshold: number;
 }): ReactNode {
+    if (withheld) {
+        return (
+            <div className="border-t border-line pt-3">
+                <h3 className="text-sm font-medium text-ink">Anonymous judge feedback</h3>
+                <p className="mt-1 text-sm text-ink-muted">
+                    Feedback is withheld until at least {String(threshold)} reviews are submitted.
+                </p>
+            </div>
+        );
+    }
     if (feedback.length === 0) {
         return null;
     }
@@ -195,6 +230,9 @@ function ResultsBody({ results }: { readonly results: MyResults }): ReactNode {
                                         {results.current.teamName}
                                     </span>
                                     <span className="text-xs text-ink-muted">
+                                        {results.current.divisionName ?? "Edition-wide"}
+                                    </span>
+                                    <span className="text-xs text-ink-muted">
                                         {results.published
                                             ? results.current.rank === null
                                                 ? "Unranked"
@@ -202,7 +240,11 @@ function ResultsBody({ results }: { readonly results: MyResults }): ReactNode {
                                             : "Results are not published yet."}
                                     </span>
                                     {results.published ? (
-                                        <ScoreLabel score={results.current.score} />
+                                        <ResultScore
+                                            averageScore={results.current.averageScore}
+                                            displayScore={results.current.displayScore}
+                                            curveLabel={results.current.scoreCurveLabel}
+                                        />
                                     ) : null}
                                 </div>
                                 {results.published &&
@@ -221,7 +263,11 @@ function ResultsBody({ results }: { readonly results: MyResults }): ReactNode {
                                 </div>
                             )}
                             {results.published ? (
-                                <FeedbackBlock feedback={results.current.feedback} />
+                                <FeedbackBlock
+                                    feedback={results.current.feedback}
+                                    withheld={results.current.feedbackWithheld}
+                                    threshold={results.current.feedbackThreshold}
+                                />
                             ) : null}
                         </div>
                     )}
@@ -249,8 +295,8 @@ function ResultsBody({ results }: { readonly results: MyResults }): ReactNode {
                                 <CardHeader>
                                     <CardTitle>{entry.editionName}</CardTitle>
                                     <CardDescription>
-                                        {entry.teamName} · published{" "}
-                                        {formatDateTime(entry.publishedAt)}
+                                        {entry.teamName} · {entry.divisionName ?? "Edition-wide"} ·
+                                        published {formatDateTime(entry.publishedAt)}
                                     </CardDescription>
                                 </CardHeader>
                                 <CardContent className="flex flex-col gap-3">
@@ -261,7 +307,11 @@ function ResultsBody({ results }: { readonly results: MyResults }): ReactNode {
                                                     ? "Unranked"
                                                     : `Rank #${String(entry.rank)}`}
                                             </span>
-                                            <ScoreLabel score={entry.score} />
+                                            <ResultScore
+                                                averageScore={entry.averageScore}
+                                                displayScore={entry.displayScore}
+                                                curveLabel={entry.scoreCurveLabel}
+                                            />
                                             {entry.awards.map((award) => (
                                                 <Badge key={award.id} tone="primary" size="sm">
                                                     {award.name}
@@ -272,7 +322,11 @@ function ResultsBody({ results }: { readonly results: MyResults }): ReactNode {
                                             <CertificateLink teamId={entry.teamId} />
                                         ) : null}
                                     </div>
-                                    <FeedbackBlock feedback={entry.feedback} />
+                                    <FeedbackBlock
+                                        feedback={entry.feedback}
+                                        withheld={entry.feedbackWithheld}
+                                        threshold={entry.feedbackThreshold}
+                                    />
                                 </CardContent>
                             </Card>
                         ))}

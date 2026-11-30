@@ -24,6 +24,7 @@ import {
     PageHeader,
     Progress,
     Select,
+    Switch,
     Table,
     TableBody,
     TableCell,
@@ -61,8 +62,10 @@ import {
     useEditionRubrics,
     useEditionSubmissions,
     useJudgingHistory,
+    useJudgingSettings,
     useMyAssignments,
     useRevokeAssignment,
+    useUpdateJudgingSettings,
 } from "../capabilities/judging/hooks.js";
 
 const STATUS_OPTIONS = [
@@ -146,6 +149,8 @@ export function JudgingPage(): ReactNode {
 
     const createAssignment = useCreateBulkAssignment(organizationId, editionId);
     const revokeAssignment = useRevokeAssignment(organizationId, editionId);
+    const judgingSettings = useJudgingSettings(organizationId, isOrganizer ? editionId : null);
+    const updateJudgingSettings = useUpdateJudgingSettings(organizationId, editionId);
     const [bulkResult, setBulkResult] = useState<BulkAssignmentResult | null>(null);
 
     const assignmentForm = useForm<AssignmentForm>({
@@ -742,6 +747,53 @@ export function JudgingPage(): ReactNode {
                                     Managing {selectedEdition.name}.
                                 </p>
                             )}
+
+                            <Card>
+                                <CardHeader>
+                                    <CardTitle>Judging gate</CardTitle>
+                                    <CardDescription>
+                                        Close the gate to reject judge draft saves and submissions
+                                        for this edition without changing any scores.
+                                    </CardDescription>
+                                </CardHeader>
+                                <CardContent>
+                                    {judgingSettings.isPending ? (
+                                        <LoadingBlock rows={2} label="Loading judging settings" />
+                                    ) : judgingSettings.isError ? (
+                                        <RequestError
+                                            error={judgingSettings.error}
+                                            onRetry={() => void judgingSettings.refetch()}
+                                        />
+                                    ) : (
+                                        <Switch
+                                            checked={judgingSettings.data?.open ?? true}
+                                            disabled={updateJudgingSettings.isPending}
+                                            onCheckedChange={(open) =>
+                                                updateJudgingSettings.mutate(
+                                                    { open },
+                                                    {
+                                                        onSuccess: () =>
+                                                            toast({
+                                                                title: open
+                                                                    ? "Judging opened"
+                                                                    : "Judging closed",
+                                                                tone: "success",
+                                                            }),
+                                                        onError: (error) =>
+                                                            toast({
+                                                                title: "Could not update the judging gate",
+                                                                description: describeError(error),
+                                                                tone: "critical",
+                                                            }),
+                                                    },
+                                                )
+                                            }
+                                            label="Judge evaluation is open"
+                                            description="When closed, judges cannot save drafts or submit evaluations."
+                                        />
+                                    )}
+                                </CardContent>
+                            </Card>
 
                             <RubricBuilder
                                 organizationId={organizationId ?? ""}

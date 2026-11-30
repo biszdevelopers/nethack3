@@ -10,6 +10,7 @@ import type {
     JudgeAssignmentStatus,
     SaveEvaluationRequest,
     ScoreCurve,
+    UpdateJudgingSettingsRequest,
     UpdateRubricRequest,
     UpdateRubricTemplateRequest,
 } from "@nethack/contracts";
@@ -63,6 +64,39 @@ export function useRubricTemplateLibrary(organizationId: string | null, enabled 
             return api.judging.rubricTemplates(organizationId);
         },
         enabled: organizationId !== null && enabled,
+    });
+}
+
+export function useJudgingSettings(organizationId: string | null, editionId: string | null) {
+    return useQuery({
+        queryKey: ["judging", editionId ?? "none", "settings"],
+        queryFn: async () => {
+            if (organizationId === null || editionId === null) {
+                return null;
+            }
+            return api.judging.judgingSettings(organizationId, editionId);
+        },
+        enabled: organizationId !== null && editionId !== null,
+    });
+}
+
+export function useUpdateJudgingSettings(organizationId: string | null, editionId: string | null) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async (input: UpdateJudgingSettingsRequest) => {
+            if (organizationId === null || editionId === null) {
+                throw new Error("Select an edition first.");
+            }
+            return api.judging.updateJudgingSettings(organizationId, editionId, input);
+        },
+        onSuccess: async () => {
+            if (editionId === null) {
+                return;
+            }
+            await queryClient.invalidateQueries({
+                queryKey: ["judging", editionId, "settings"],
+            });
+        },
     });
 }
 

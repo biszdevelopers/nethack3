@@ -61,6 +61,14 @@ export const competitionsApi = {
         });
     },
 
+    async deleteSeries(organizationId: string, seriesId: string): Promise<void> {
+        await apiClient.request(
+            "DELETE",
+            `/api/v1/organizations/${organizationId}/competitions/${seriesId}`,
+            { headers: organizationHeader(organizationId) },
+        );
+    },
+
     async createEdition(
         organizationId: string,
         seriesId: string,

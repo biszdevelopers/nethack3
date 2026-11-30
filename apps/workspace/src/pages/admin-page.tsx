@@ -3,9 +3,10 @@ import { Link } from "react-router";
 import { BookOpen, Database, Download, FileSearch, MessagesSquare } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import type { AuditLog, GlobalAdministrator } from "@nethack/contracts";
+import type { AuditLog, GlobalAdministrator, PlatformUser } from "@nethack/contracts";
 import {
     Alert,
+    AlertDialog,
     Badge,
     Button,
     Card,
@@ -13,6 +14,7 @@ import {
     CardDescription,
     CardHeader,
     CardTitle,
+    Checkbox,
     Dialog,
     DialogContent,
     DialogDescription,
@@ -43,8 +45,10 @@ import { RequestError } from "../capabilities/shared/states.jsx";
 import {
     downloadDatabaseExport,
     useAdministrationAudit,
+    useDeletePlatformUsers,
     useGlobalAdministrators,
     useGrantAdministrator,
+    usePlatformUsers,
     useRevokeAdministrator,
 } from "../capabilities/administration/hooks.js";
 import {
@@ -86,6 +90,7 @@ function AdminContent({
         action: string;
         entityType: string;
         actorUserId: string;
+        editionId: string;
     } | null>(null);
     const [cursorStack, setCursorStack] = useState<readonly string[]>([]);
     const currentCursor = cursorStack[cursorStack.length - 1];
@@ -103,6 +108,9 @@ function AdminContent({
             ...(appliedAudit === null || appliedAudit.actorUserId.length === 0
                 ? {}
                 : { actorUserId: appliedAudit.actorUserId }),
+            ...(appliedAudit === null || appliedAudit.editionId.length === 0
+                ? {}
+                : { editionId: appliedAudit.editionId }),
             ...(currentCursor === undefined ? {} : { cursor: currentCursor }),
         },
         globalAdministrator,
@@ -118,7 +126,13 @@ function AdminContent({
     });
     const auditForm = useForm<AuditForm>({
         resolver: zodResolver(auditSchema),
-        defaultValues: { organizationId: "", action: "", entityType: "", actorUserId: "" },
+        defaultValues: {
+            organizationId: "",
+            action: "",
+            entityType: "",
+            actorUserId: "",
+            editionId: "",
+        },
     });
 
     if (!globalAdministrator) {
@@ -193,6 +207,7 @@ function AdminContent({
             action: values.action.trim(),
             entityType: values.entityType.trim(),
             actorUserId: values.actorUserId.trim(),
+            editionId: values.editionId.trim(),
         });
     });
 
@@ -313,6 +328,8 @@ function AdminContent({
                 </Card>
             </section>
 
+            <PlatformDirectory />
+
             <section
                 className="flex flex-col gap-4 border-t border-line pt-6"
                 aria-labelledby="audit-heading"
@@ -376,6 +393,20 @@ function AdminContent({
                                             {...field}
                                             value={field.value}
                                             placeholder="organization_membership"
+                                        />
+                                    )}
+                                </FormField>
+                                <FormField
+                                    name="editionId"
+                                    label="Edition identifier"
+                                    optionalLabel="optional"
+                                    description="Matches edition rows and every event recorded against that edition."
+                                >
+                                    {(field) => (
+                                        <Input
+                                            {...field}
+                                            value={field.value}
+                                            placeholder="00000000-0000-4000-8000-000000000000"
                                         />
                                     )}
                                 </FormField>
@@ -554,6 +585,14 @@ function AdminContent({
                                         appliedAudit.actorUserId.length === 0
                                             ? "Any"
                                             : appliedAudit.actorUserId,
+                                },
+                                {
+                                    label: "Edition",
+                                    value:
+                                        appliedAudit?.editionId === undefined ||
+                                        appliedAudit.editionId.length === 0
+                                            ? "Any"
+                                            : appliedAudit.editionId,
                                 },
                             ]}
                         />
@@ -815,6 +854,269 @@ function AdministrationHub(): ReactNode {
                     </Link>
                 ))}
             </div>
+        </section>
+    );
+}
+
+function PlatformDirectory(): ReactNode {
+    const [draft, setDraft] = useState("");
+    const [applied, setApplied] = useState("");
+    const [selected, setSelected] = useState<PlatformUser | null>(null);
+    const users = usePlatformUsers(
+        { query: applied.length === 0 ? undefined : applied, limit: 50 },
+        true,
+    );
+    const deleteUsers = useDeletePlatformUsers();
+    const { toast } = useToast();
+    const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
+    const [confirmOpen, setConfirmOpen] = useState(false);
+    const items = users.data?.items ?? [];
+
+    const onBulkDelete = async (): Promise<void> => {
+        try {
+            const result = await deleteUsers.mutateAsync(selectedIds);
+            toast({
+                title: `Deleted ${String(result.deleted.length)} account(s)`,
+                description:
+                    result.blocked.length === 0
+                        ? "All selected accounts were removed."
+                        : `${String(result.blocked.length)} account(s) kept: ${result.blocked
+                              .map((entry) => entry.reason)
+                              .join(" ")}`,
+                tone: result.blocked.length === 0 ? "success" : "neutral",
+            });
+            setSelectedIds(result.blocked.map((entry) => entry.userId));
+            setConfirmOpen(false);
+        } catch (error) {
+            toast({
+                title: "Could not delete the accounts",
+                description: describeError(error),
+                tone: "critical",
+            });
+        }
+    };
+
+    return (
+        <section
+            className="flex flex-col gap-4 border-t border-line pt-6"
+            aria-labelledby="platform-directory-heading"
+        >
+            <div className="flex flex-col gap-1">
+                <h2 id="platform-directory-heading" className="text-lg font-bold tracking-tight">
+                    Platform directory
+                </h2>
+                <p className="text-sm text-ink-muted">
+                    All accounts, their organization memberships, and team history across this
+                    deployment.
+                </p>
+            </div>
+
+            <form
+                className="flex flex-wrap items-end gap-2"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    setApplied(draft.trim());
+                }}
+            >
+                <div className="flex min-w-64 flex-1 flex-col gap-1.5">
+                    <label htmlFor="platform-user-search" className="text-xs text-ink-subtle">
+                        Search by name or email
+                    </label>
+                    <Input
+                        id="platform-user-search"
+                        value={draft}
+                        onChange={(event) => setDraft(event.target.value)}
+                        placeholder="Name or email"
+                    />
+                </div>
+                <Button type="submit" variant="outline" color="neutral">
+                    Search
+                </Button>
+            </form>
+
+            {users.isPending ? (
+                <LoadingBlock rows={4} label="Loading platform users" />
+            ) : users.isError ? (
+                <RequestError error={users.error} onRetry={() => void users.refetch()} />
+            ) : items.length === 0 ? (
+                <EmptyState
+                    title="No matching accounts"
+                    description="No user account matches this search."
+                />
+            ) : (
+                <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs text-ink-muted">
+                            {selectedIds.length === 0
+                                ? "Select accounts to delete them together."
+                                : `${String(selectedIds.length)} selected`}
+                        </p>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={selectedIds.length === 0 || deleteUsers.isPending}
+                            onClick={() => setConfirmOpen(true)}
+                        >
+                            Delete selected
+                        </Button>
+                    </div>
+                    <Table>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead className="w-10">
+                                    <Checkbox
+                                        aria-label="Select all accounts"
+                                        checked={
+                                            selectedIds.length === items.length
+                                                ? true
+                                                : selectedIds.length > 0
+                                                  ? "indeterminate"
+                                                  : false
+                                        }
+                                        onCheckedChange={(checked) =>
+                                            setSelectedIds(
+                                                checked === true
+                                                    ? items.map((user) => user.userId)
+                                                    : [],
+                                            )
+                                        }
+                                    />
+                                </TableHead>
+                                <TableHead>Account</TableHead>
+                                <TableHead>Status</TableHead>
+                                <TableHead>Platform access</TableHead>
+                                <TableHead>Organizations</TableHead>
+                                <TableHead>Teams</TableHead>
+                                <TableHead className="text-right">Actions</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {items.map((user) => (
+                                <TableRow key={user.userId}>
+                                    <TableCell>
+                                        <Checkbox
+                                            aria-label={`Select ${user.displayName}`}
+                                            checked={selectedIds.includes(user.userId)}
+                                            onCheckedChange={(checked) =>
+                                                setSelectedIds((current) =>
+                                                    checked === true
+                                                        ? [...current, user.userId]
+                                                        : current.filter(
+                                                              (id) => id !== user.userId,
+                                                          ),
+                                                )
+                                            }
+                                        />
+                                    </TableCell>
+                                    <TableCell>
+                                        <span className="font-medium">{user.displayName}</span>
+                                        <span className="block text-xs text-ink-subtle">
+                                            {user.email ?? "No email"}
+                                        </span>
+                                    </TableCell>
+                                    <TableCell>
+                                        <Badge
+                                            tone={user.status === "active" ? "primary" : "neutral"}
+                                        >
+                                            {user.status}
+                                        </Badge>
+                                    </TableCell>
+                                    <TableCell>
+                                        {user.isGlobalAdministrator ? (
+                                            <Badge tone="outline">Global administrator</Badge>
+                                        ) : (
+                                            <span className="text-xs text-ink-subtle">Member</span>
+                                        )}
+                                    </TableCell>
+                                    <TableCell>
+                                        <span className="text-xs text-ink-muted">
+                                            {String(user.memberships.length)}
+                                        </span>
+                                    </TableCell>
+                                    <TableCell>
+                                        <span className="text-xs text-ink-muted">
+                                            {String(user.teams.length)}
+                                        </span>
+                                    </TableCell>
+                                    <TableCell className="text-right">
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="sm"
+                                            onClick={() => setSelected(user)}
+                                        >
+                                            View
+                                        </Button>
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                </>
+            )}
+
+            <Dialog
+                open={selected !== null}
+                onOpenChange={(open) => {
+                    if (!open) {
+                        setSelected(null);
+                    }
+                }}
+            >
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>{selected?.displayName ?? "Account"}</DialogTitle>
+                        <DialogDescription>
+                            {selected?.email ?? "No email"} - created{" "}
+                            {selected === null ? "" : formatDateTime(selected.createdAt)}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <div className="flex flex-col gap-4 text-sm">
+                        <div>
+                            <h3 className="font-medium">Organizations</h3>
+                            {selected === null || selected.memberships.length === 0 ? (
+                                <p className="text-ink-subtle">No organization memberships.</p>
+                            ) : (
+                                <ul className="mt-1 flex flex-col gap-1 text-ink-muted">
+                                    {selected.memberships.map((membership) => (
+                                        <li key={membership.organizationId}>
+                                            {membership.organizationName} - {membership.role} (
+                                            {membership.status})
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
+                        <div>
+                            <h3 className="font-medium">Teams</h3>
+                            {selected === null || selected.teams.length === 0 ? (
+                                <p className="text-ink-subtle">No team history.</p>
+                            ) : (
+                                <ul className="mt-1 flex flex-col gap-1 text-ink-muted">
+                                    {selected.teams.map((team) => (
+                                        <li key={`${team.teamId}-${team.joinedAt}`}>
+                                            {team.teamName} - {team.editionName}
+                                            {team.leftAt === null ? " (current)" : " (past)"}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
+                    </div>
+                </DialogContent>
+            </Dialog>
+
+            <AlertDialog
+                open={confirmOpen}
+                onOpenChange={setConfirmOpen}
+                title="Delete accounts"
+                description={`Delete ${String(selectedIds.length)} selected account(s)? Accounts with team, project, judging, or results history are kept because deleting them would break provenance. This cannot be undone.`}
+                confirmLabel="Delete accounts"
+                tone="destructive"
+                loading={deleteUsers.isPending}
+                onConfirm={onBulkDelete}
+            />
         </section>
     );
 }

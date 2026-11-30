@@ -17,17 +17,27 @@ const optionalUrl = z
         "Use an http or https URL.",
     );
 
-const versionSchema = z.object({
-    title: z.string().trim().min(2, "Use at least 2 characters.").max(160),
-    summary: z.string().trim().min(2, "Use at least 2 characters.").max(500),
-    descriptionMarkdown: z.string().max(100_000),
-    repositoryUrl: optionalUrl,
-    demoUrl: optionalUrl,
-    submit: z.boolean(),
-    rulesAcknowledged: z
-        .boolean()
-        .refine((value) => value, "Acknowledge the submission rules to continue."),
-});
+const versionSchema = z
+    .object({
+        title: z.string().trim().min(2, "Use at least 2 characters.").max(160),
+        summary: z.string().trim().min(2, "Use at least 2 characters.").max(500),
+        descriptionMarkdown: z.string().max(100_000),
+        repositoryUrl: optionalUrl,
+        demoUrl: optionalUrl,
+        submit: z.boolean(),
+        rulesAcknowledged: z
+            .boolean()
+            .refine((value) => value, "Acknowledge the submission rules to continue."),
+    })
+    .superRefine((value, context) => {
+        if (value.submit && value.descriptionMarkdown.trim().length < 30) {
+            context.addIssue({
+                code: "custom",
+                path: ["descriptionMarkdown"],
+                message: "Describe the project in at least 30 characters before submitting.",
+            });
+        }
+    });
 
 type VersionValues = z.infer<typeof versionSchema>;
 
@@ -101,7 +111,7 @@ export function CreateVersionForm({
             <FormField
                 name="descriptionMarkdown"
                 label="Description"
-                description="Markdown. HTML is not interpreted."
+                description="Markdown. HTML is not interpreted. At least 30 characters are required when submitting."
                 optionalLabel="optional"
             >
                 {(field) => <Textarea {...field} rows={5} />}

@@ -220,18 +220,10 @@ export function AssignmentDetailPage(): ReactNode {
         }
     };
 
-    const isSaveableDraft = (
-        nextScores: Readonly<Record<string, RubricDraftScore>>,
-        nextComment: string,
-    ): boolean =>
-        criteria.length > 0 &&
-        criteria.every((criterion) =>
-            isValidCriterionScore(criterion, nextScores[criterion.id]?.score),
-        ) &&
-        judgeCommentIssue(nextComment, judgeIdentity) === null;
+    const isSaveableDraft = (): boolean => criteria.length > 0;
 
     const buildScoresPayload = (current: AutosaveDraft) => {
-        const payload = criteria.flatMap((criterion) => {
+        return criteria.flatMap((criterion) => {
             const entry = current.scores[criterion.id];
             const score = entry?.score;
             if (!isValidCriterionScore(criterion, score)) {
@@ -239,7 +231,6 @@ export function AssignmentDetailPage(): ReactNode {
             }
             return [{ criterionId: criterion.id, score, comment: entry?.comment ?? "" }];
         });
-        return payload.length === criteria.length ? payload : null;
     };
 
     const scheduleAutosave = (): void => {
@@ -272,13 +263,10 @@ export function AssignmentDetailPage(): ReactNode {
             dirtyRef.current = false;
             return true;
         }
-        if (!isSaveableDraft(current.scores, current.comment)) {
+        if (!isSaveableDraft()) {
             return false;
         }
         const payload = buildScoresPayload(current);
-        if (payload === null) {
-            return false;
-        }
         const revision = revisionRef.current;
         updateSaveState({ status: "saving" });
         const request = (async (): Promise<boolean> => {
@@ -330,7 +318,7 @@ export function AssignmentDetailPage(): ReactNode {
         dirtyRef.current = true;
         lastSaveErrorRef.current = null;
         updateSaveState({ status: "unsaved", error: null, dirty: true });
-        if (!isSaveableDraft(nextScores, nextComment)) {
+        if (!isSaveableDraft()) {
             clearSaveTimer();
             return;
         }
@@ -386,10 +374,7 @@ export function AssignmentDetailPage(): ReactNode {
 
     const blocker = useBlocker(
         ({ currentLocation, nextLocation }) =>
-            dirty &&
-            scoresComplete &&
-            commentIssue === null &&
-            currentLocation.pathname !== nextLocation.pathname,
+            dirty && currentLocation.pathname !== nextLocation.pathname,
     );
 
     useEffect(() => {
@@ -494,9 +479,6 @@ export function AssignmentDetailPage(): ReactNode {
     const submissionState = humanizeToken(submission.submissionStatus);
 
     const onSave = async (): Promise<void> => {
-        if (!scoresComplete) {
-            return;
-        }
         setManualSaving(true);
         const saved = await flushDraft();
         setManualSaving(false);
@@ -738,7 +720,6 @@ export function AssignmentDetailPage(): ReactNode {
                                                 type="button"
                                                 variant="outline"
                                                 loading={manualSaving}
-                                                disabled={!scoresComplete || commentIssue !== null}
                                                 onClick={() => void onSave()}
                                             >
                                                 Save draft
@@ -748,6 +729,7 @@ export function AssignmentDetailPage(): ReactNode {
                                                 loading={submitEvaluation.isPending}
                                                 disabled={
                                                     evaluation?.status !== "draft" ||
+                                                    !scoresComplete ||
                                                     submitEvaluation.isPending ||
                                                     commentIssue !== null
                                                 }

@@ -163,7 +163,8 @@ export default async function CompetitionDetailPage({
                                                     {criterion.name}
                                                 </span>
                                                 <span className="text-xs tabular-nums text-ink-subtle">
-                                                    {criterion.weight}% · max{" "}
+                                                    {criterion.weight}% ·{" "}
+                                                    {String(criterion.minScore)}–
                                                     {String(criterion.maxScore)}
                                                 </span>
                                             </div>

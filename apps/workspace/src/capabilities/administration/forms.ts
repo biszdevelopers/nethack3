@@ -21,6 +21,12 @@ export const auditSchema = z.object({
             (value) => value.trim().length === 0 || z.uuid().safeParse(value.trim()).success,
             "Enter a user identifier or leave this empty.",
         ),
+    editionId: z
+        .string()
+        .refine(
+            (value) => value.trim().length === 0 || z.uuid().safeParse(value.trim()).success,
+            "Enter an edition identifier or leave this empty.",
+        ),
 });
 export type AuditForm = z.infer<typeof auditSchema>;
 

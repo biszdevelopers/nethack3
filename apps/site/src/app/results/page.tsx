@@ -206,6 +206,13 @@ export default async function ResultsPage(): Promise<ReactNode> {
                 <p className="max-w-3xl text-base text-ink-muted">
                     Rankings, awards, and peer recognition published by the organizers.
                 </p>
+                <p className="max-w-3xl text-sm text-ink-muted">
+                    Each judge&apos;s weighted criteria produce a 0–100 score. A project&apos;s
+                    result is the average of its judges&apos; scores, and ranking uses that original
+                    average. A published display score may apply an uplift curve for presentation;
+                    the judges&apos; original scores remain stored unchanged and rankings are
+                    unaffected.
+                </p>
             </Reveal>
 
             {unavailable ? (

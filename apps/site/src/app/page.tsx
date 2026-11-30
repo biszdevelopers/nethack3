@@ -5,15 +5,8 @@ import {
     ArrowUpRight,
     CalendarClock,
     CheckCircle2,
-    ClipboardCheck,
     Compass,
-    Gavel,
-    LayoutDashboard,
-    ShieldCheck,
-    Sparkles,
     Trophy,
-    Users,
-    Vote,
 } from "lucide-react";
 import {
     Alert,
@@ -36,39 +29,6 @@ import {
 } from "@nethack/ui/motion";
 import { getAnnouncements, getCompetition, getCompetitions, getProjects } from "../lib/public-api";
 import { Countdown } from "../components/countdown";
-
-const FEATURES = [
-    {
-        icon: ClipboardCheck,
-        title: "Registration with decisions",
-        body: "Open and close registration, review each request, and keep participant records tied to the right division.",
-    },
-    {
-        icon: Users,
-        title: "Teams that stay coherent",
-        body: "Invitations, captain roles, capacity limits, and competition-wide eligibility are enforced by the API.",
-    },
-    {
-        icon: Gavel,
-        title: "Rubric-based judging",
-        body: "Assign judges to specific projects, collect weighted scores and written feedback, and record conflicts of interest.",
-    },
-    {
-        icon: Vote,
-        title: "Voting with integrity",
-        body: "One ballot per participant per round, with duplicate selections rejected transactionally.",
-    },
-    {
-        icon: ShieldCheck,
-        title: "Organization isolation",
-        body: "Every request is scoped to an organization membership and backed by row-level security.",
-    },
-    {
-        icon: LayoutDashboard,
-        title: "One workspace",
-        body: "Participants, judges, and organizers work from the same application with scoped permissions.",
-    },
-] as const;
 
 function formatDate(value: string | null): string {
     if (value === null) {
@@ -150,9 +110,11 @@ export default async function HomePage(): Promise<ReactNode> {
         competitions.items.find((competition) => competition.themeName !== null) ??
         competitions.items[0];
     let nextMilestone: { title: string; occursAt: string } | null = null;
+    let openEditionDetail: Awaited<ReturnType<typeof getCompetition>> | null = null;
     if (openCompetition !== undefined) {
         try {
             const detail = await getCompetition(openCompetition.slug);
+            openEditionDetail = detail;
             nextMilestone =
                 detail.milestones
                     .filter(
@@ -169,14 +131,22 @@ export default async function HomePage(): Promise<ReactNode> {
         }
     }
 
+    const scheduleRows =
+        openEditionDetail === null
+            ? []
+            : [
+                  { label: "Registration closes", value: openEditionDetail.registrationClosesAt },
+                  { label: "Event starts", value: openEditionDetail.startsAt },
+                  { label: "Event ends", value: openEditionDetail.endsAt },
+                  { label: "Results open", value: openEditionDetail.resultsOpenAt },
+              ].filter(
+                  (row): row is { readonly label: string; readonly value: string } =>
+                      row.value !== null,
+              );
+
     return (
         <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-20 overflow-x-clip px-4 py-10 sm:px-6 md:py-16 lg:px-8">
             <section className="relative flex max-w-4xl flex-col gap-6">
-                <Reveal y={-10} duration={0.6}>
-                    <Badge variant="soft" color="primary" dot>
-                        hackathon platform
-                    </Badge>
-                </Reveal>
                 <SplitTextReveal
                     as="h1"
                     label="Welcome to nethack"
@@ -265,6 +235,42 @@ export default async function HomePage(): Promise<ReactNode> {
                         When an organizer publishes an edition, it appears here with its schedule,
                         rules, and registration window.
                     </Alert>
+                )}
+                {openEditionDetail === null || scheduleRows.length === 0 ? null : (
+                    <Reveal delay={0.26} className="flex flex-col gap-4">
+                        <div className="flex flex-wrap items-end justify-between gap-2">
+                            <div className="flex flex-col gap-1">
+                                <h2
+                                    id="schedule-heading"
+                                    className="text-2xl font-bold tracking-tight sm:text-3xl"
+                                >
+                                    Schedule
+                                </h2>
+                                <p className="text-sm text-ink-muted">
+                                    Dates for {openEditionDetail.name}.
+                                </p>
+                            </div>
+                            <Link
+                                href={`/competitions/${openEditionDetail.slug}/schedule`}
+                                className="text-sm text-primary transition-colors hover:text-primary-hover"
+                            >
+                                Full schedule
+                            </Link>
+                        </div>
+                        <dl className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
+                            {scheduleRows.map((row) => (
+                                <div key={row.label} className="flex flex-col gap-1 bg-app p-4">
+                                    <dt className="text-xs text-ink-subtle">{row.label}</dt>
+                                    <dd className="text-sm">{formatDate(row.value)}</dd>
+                                    {new Date(row.value).getTime() > Date.now() ? (
+                                        <dd className="text-xs text-primary">
+                                            <Countdown target={row.value} />
+                                        </dd>
+                                    ) : null}
+                                </div>
+                            ))}
+                        </dl>
+                    </Reveal>
                 )}
                 {latestAnnouncement === null ? null : (
                     <Reveal delay={0.3}>
@@ -454,36 +460,6 @@ export default async function HomePage(): Promise<ReactNode> {
                 </AnimatedDisclosure>
             </Reveal>
 
-            <section className="flex flex-col gap-5" aria-labelledby="features-heading">
-                <Reveal className="flex flex-col gap-1">
-                    <h2
-                        id="features-heading"
-                        className="text-2xl font-bold tracking-tight sm:text-3xl"
-                    >
-                        Built for the whole competition
-                    </h2>
-                    <p className="text-sm text-ink-muted">
-                        Every stage has explicit rules, permissions, and an audit trail.
-                    </p>
-                </Reveal>
-                <StaggerReveal className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                    {FEATURES.map((feature) => {
-                        const Icon = feature.icon;
-                        return (
-                            <Card key={feature.title} variant="soft" className="h-full">
-                                <CardContent className="flex flex-col gap-3 pt-5">
-                                    <span className="inline-flex size-9 items-center justify-center rounded-md border border-primary/20 bg-primary/10 text-primary">
-                                        <Icon className="size-4" aria-hidden="true" />
-                                    </span>
-                                    <h3 className="text-sm font-medium">{feature.title}</h3>
-                                    <p className="text-sm text-ink-muted">{feature.body}</p>
-                                </CardContent>
-                            </Card>
-                        );
-                    })}
-                </StaggerReveal>
-            </section>
-
             <section className="flex flex-col gap-5" aria-labelledby="projects-heading">
                 <Reveal className="flex flex-wrap items-end justify-between gap-3">
                     <div className="flex flex-col gap-1">
@@ -546,33 +522,6 @@ export default async function HomePage(): Promise<ReactNode> {
                     </StaggerReveal>
                 )}
             </section>
-
-            <Reveal className="grid gap-4 rounded-xl border border-line bg-panel/60 p-6 md:grid-cols-[1.5fr_1fr] md:p-8">
-                <div className="flex flex-col gap-3">
-                    <span className="inline-flex items-center gap-2 text-xs text-primary">
-                        <Sparkles className="size-3.5" aria-hidden="true" />
-                        start here
-                    </span>
-                    <h2 className="text-2xl font-bold tracking-tight">
-                        Ready to compete or organize?
-                    </h2>
-                    <p className="max-w-xl text-sm text-ink-muted">
-                        Participants join through the workspace. Organizers receive an organization
-                        membership before creating a series or edition.
-                    </p>
-                </div>
-                <div className="flex flex-col justify-center gap-2 md:items-end">
-                    <Button asChild>
-                        <a href={`${workspaceOrigin}/sign-in`}>
-                            Open the workspace
-                            <ArrowUpRight className="size-4" aria-hidden="true" />
-                        </a>
-                    </Button>
-                    <Button asChild variant="subtle" color="neutral">
-                        <Link href="/about">Learn how review works</Link>
-                    </Button>
-                </div>
-            </Reveal>
         </div>
     );
 }

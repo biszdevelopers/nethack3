@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import {
     BALLOT_MAX_STARS_PER_SUBMISSION,
     BALLOT_REASONING_MAX_LENGTH,
@@ -23,6 +23,12 @@ import {
     CardHeader,
     CardTitle,
     CheckboxGroup,
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
     EmptyState,
     Form,
     FormField,
@@ -41,7 +47,11 @@ import {
 } from "@nethack/ui";
 import { useActiveMembership } from "../application/session.js";
 import { EditionSelect } from "../capabilities/shared/edition-select.js";
-import { formatDateTime, localInputToIso } from "../capabilities/shared/datetime.js";
+import {
+    formatDateTime,
+    isoToLocalInput,
+    localInputToIso,
+} from "../capabilities/shared/datetime.js";
 import { describeError } from "../capabilities/shared/errors.js";
 import { humanizeToken } from "../capabilities/shared/format.js";
 import { RequestError } from "../capabilities/shared/states.jsx";
@@ -55,7 +65,9 @@ import {
     useBallot,
     useCastBallot,
     useCreateRound,
+    useDeleteRound,
     useEditionResults,
+    useUpdateRound,
     useVotableSubmissions,
     useRoundTransition,
     useVotingRounds,
@@ -92,6 +104,18 @@ function isForbiddenError(error: unknown): boolean {
     return error.status === 403;
 }
 
+function roundToForm(round: VotingRound): RoundForm {
+    return {
+        name: round.name,
+        description: round.description,
+        eligibleRoles: round.eligibleRoles,
+        maxSelections: round.maxSelections,
+        maxVotesPerUser: round.maxVotesPerUser,
+        opensAt: isoToLocalInput(round.opensAt),
+        closesAt: isoToLocalInput(round.closesAt),
+    };
+}
+
 export function VotingPage(): ReactNode {
     const { session, membership } = useActiveMembership();
     const [searchParams, setSearchParams] = useSearchParams();
@@ -118,10 +142,29 @@ export function VotingPage(): ReactNode {
     const openRound = useRoundTransition(organizationId, editionId, "open");
     const closeRound = useRoundTransition(organizationId, editionId, "close");
     const publishRound = useRoundTransition(organizationId, editionId, "publish");
+    const reopenRound = useRoundTransition(organizationId, editionId, "reopen");
+    const updateRound = useUpdateRound(organizationId, editionId);
+    const deleteRound = useDeleteRound(organizationId, editionId);
 
     const [pendingPublish, setPendingPublish] = useState<VotingRound | null>(null);
+    const [pendingReopen, setPendingReopen] = useState<VotingRound | null>(null);
+    const [pendingDelete, setPendingDelete] = useState<VotingRound | null>(null);
+    const [editingRound, setEditingRound] = useState<VotingRound | null>(null);
+    const [renderNow] = useState(() => Date.now());
 
     const roundForm = useForm<RoundForm>({
+        resolver: zodResolver(roundSchema),
+        defaultValues: {
+            name: "",
+            description: "",
+            eligibleRoles: ["participant"],
+            maxSelections: 10,
+            maxVotesPerUser: 0,
+            opensAt: "",
+            closesAt: "",
+        },
+    });
+    const editRoundForm = useForm<RoundForm>({
         resolver: zodResolver(roundSchema),
         defaultValues: {
             name: "",
@@ -159,6 +202,24 @@ export function VotingPage(): ReactNode {
     const openEligible = roundItems.filter(
         (round) => round.status === "open" && round.eligibleRoles.includes(votingRole),
     );
+    const eligibleRounds = roundItems.filter((round) => round.eligibleRoles.includes(votingRole));
+    const closedEligible = eligibleRounds
+        .filter((round) => round.status === "closed" || round.status === "published")
+        .toSorted((left, right) =>
+            (right.closesAt ?? right.publishedAt ?? "").localeCompare(
+                left.closesAt ?? left.publishedAt ?? "",
+            ),
+        );
+    const upcomingEligible = eligibleRounds
+        .filter(
+            (round) =>
+                round.status === "draft" &&
+                round.opensAt !== null &&
+                new Date(round.opensAt).getTime() > renderNow,
+        )
+        .toSorted((left, right) => (left.opensAt ?? "").localeCompare(right.opensAt ?? ""));
+    const closedRound = closedEligible[0] ?? null;
+    const upcomingRound = upcomingEligible[0] ?? null;
     const selectedEdition = editions.find((edition) => edition.id === editionId) ?? null;
 
     const setEdition = (next: string): void => {
@@ -243,6 +304,77 @@ export function VotingPage(): ReactNode {
         }
     };
 
+    const openEditRound = (round: VotingRound): void => {
+        setEditingRound(round);
+        editRoundForm.reset(roundToForm(round));
+    };
+
+    const onEditRound = editRoundForm.handleSubmit(async (values) => {
+        if (editingRound === null) {
+            return;
+        }
+        try {
+            await updateRound.mutateAsync({
+                roundId: editingRound.id,
+                values: {
+                    name: values.name.trim(),
+                    description: values.description,
+                    eligibleRoles: values.eligibleRoles,
+                    maxSelections: values.maxSelections,
+                    maxVotesPerUser: values.maxVotesPerUser,
+                    opensAt:
+                        values.opensAt.trim().length === 0 ? null : localInputToIso(values.opensAt),
+                    closesAt:
+                        values.closesAt.trim().length === 0
+                            ? null
+                            : localInputToIso(values.closesAt),
+                },
+            });
+            toast({ title: "Voting round updated", tone: "success" });
+            setEditingRound(null);
+        } catch (error) {
+            toast({
+                title: "Could not update the voting round",
+                description: describeError(error),
+                tone: "critical",
+            });
+        }
+    });
+
+    const onConfirmReopen = async (): Promise<void> => {
+        if (pendingReopen === null) {
+            return;
+        }
+        try {
+            await reopenRound.mutateAsync(pendingReopen.id);
+            toast({ title: "Round reopened", tone: "success" });
+            setPendingReopen(null);
+        } catch (error) {
+            toast({
+                title: "Could not reopen the round",
+                description: describeError(error),
+                tone: "critical",
+            });
+        }
+    };
+
+    const onConfirmDelete = async (): Promise<void> => {
+        if (pendingDelete === null) {
+            return;
+        }
+        try {
+            await deleteRound.mutateAsync(pendingDelete.id);
+            toast({ title: "Voting round deleted", tone: "success" });
+            setPendingDelete(null);
+        } catch (error) {
+            toast({
+                title: "Could not delete the voting round",
+                description: describeError(error),
+                tone: "critical",
+            });
+        }
+    };
+
     return (
         <div className="flex flex-col gap-6">
             <PageHeader
@@ -302,10 +434,31 @@ export function VotingPage(): ReactNode {
                                 onRetry={() => void rounds.refetch()}
                             />
                         ) : openEligible.length === 0 ? (
-                            <EmptyState
-                                title="No open voting round"
-                                description="Voting rounds appear here while they are open and you are eligible."
-                            />
+                            closedRound !== null ? (
+                                <EmptyState
+                                    title="Voting closed"
+                                    description={
+                                        closedRound.closesAt === null
+                                            ? "This voting round has closed. Published results are available on the results page."
+                                            : `Voting closed ${formatDateTime(closedRound.closesAt)}. Published results are available on the results page.`
+                                    }
+                                    action={
+                                        <Button asChild variant="subtle" size="sm">
+                                            <Link to="/results">View results</Link>
+                                        </Button>
+                                    }
+                                />
+                            ) : upcomingRound !== null ? (
+                                <EmptyState
+                                    title="Voting opens soon"
+                                    description={`Voting opens ${formatDateTime(upcomingRound.opensAt)}.`}
+                                />
+                            ) : (
+                                <EmptyState
+                                    title="No open voting round"
+                                    description="Voting rounds appear here while they are open and you are eligible."
+                                />
+                            )
                         ) : (
                             <div className="grid gap-4 lg:grid-cols-2">
                                 {openEligible.map((round) => (
@@ -589,6 +742,42 @@ export function VotingPage(): ReactNode {
                                                                         Publish
                                                                     </Button>
                                                                 ) : null}
+                                                                {round.status !== "published" ? (
+                                                                    <Button
+                                                                        variant="ghost"
+                                                                        size="sm"
+                                                                        onClick={() =>
+                                                                            openEditRound(round)
+                                                                        }
+                                                                    >
+                                                                        Edit
+                                                                    </Button>
+                                                                ) : null}
+                                                                {round.status === "closed" ||
+                                                                round.status === "published" ? (
+                                                                    <Button
+                                                                        variant="outline"
+                                                                        size="sm"
+                                                                        disabled={
+                                                                            reopenRound.isPending
+                                                                        }
+                                                                        onClick={() =>
+                                                                            setPendingReopen(round)
+                                                                        }
+                                                                    >
+                                                                        Reopen
+                                                                    </Button>
+                                                                ) : null}
+                                                                <Button
+                                                                    variant="ghost"
+                                                                    size="sm"
+                                                                    disabled={deleteRound.isPending}
+                                                                    onClick={() =>
+                                                                        setPendingDelete(round)
+                                                                    }
+                                                                >
+                                                                    Delete
+                                                                </Button>
                                                             </div>
                                                         </TableCell>
                                                     </TableRow>
@@ -663,6 +852,166 @@ export function VotingPage(): ReactNode {
                 loading={publishRound.isPending}
                 onConfirm={onConfirmPublish}
             />
+
+            <AlertDialog
+                open={pendingReopen !== null}
+                onOpenChange={(open) => {
+                    if (!open) {
+                        setPendingReopen(null);
+                    }
+                }}
+                title="Reopen voting"
+                description={`Reopen ${pendingReopen?.name ?? "this round"}? Existing ballots are kept and voting becomes available again while the edition is not published.`}
+                confirmLabel="Reopen round"
+                loading={reopenRound.isPending}
+                onConfirm={onConfirmReopen}
+            />
+
+            <AlertDialog
+                open={pendingDelete !== null}
+                onOpenChange={(open) => {
+                    if (!open) {
+                        setPendingDelete(null);
+                    }
+                }}
+                tone="destructive"
+                title="Delete voting round"
+                description={`Delete ${pendingDelete?.name ?? "this round"}? Rounds with ballots cannot be deleted. This cannot be undone.`}
+                confirmLabel="Delete round"
+                loading={deleteRound.isPending}
+                onConfirm={onConfirmDelete}
+            />
+
+            <Dialog
+                open={editingRound !== null}
+                onOpenChange={(open) => {
+                    if (!open) {
+                        setEditingRound(null);
+                    }
+                }}
+            >
+                <DialogContent>
+                    <DialogHeader>
+                        <DialogTitle>Edit voting round</DialogTitle>
+                        <DialogDescription>
+                            Round details stay editable until the round is published.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <Form form={editRoundForm} onSubmit={onEditRound}>
+                        <div className="flex flex-col gap-4">
+                            <FormField name="name" label="Name" required>
+                                {(field) => (
+                                    <Input
+                                        {...field}
+                                        value={field.value}
+                                        placeholder="Community choice"
+                                    />
+                                )}
+                            </FormField>
+                            <FormField
+                                name="description"
+                                label="Description"
+                                optionalLabel="optional"
+                            >
+                                {(field) => (
+                                    <Textarea
+                                        {...field}
+                                        value={field.value}
+                                        placeholder="What this round decides."
+                                    />
+                                )}
+                            </FormField>
+                            <Controller
+                                control={editRoundForm.control}
+                                name="eligibleRoles"
+                                render={({ field, fieldState }) => (
+                                    <CheckboxGroup
+                                        label="Eligible roles"
+                                        options={ROLE_OPTIONS}
+                                        value={field.value}
+                                        onValueChange={field.onChange}
+                                        orientation="horizontal"
+                                        {...(fieldState.error?.message === undefined
+                                            ? {}
+                                            : { error: fieldState.error.message })}
+                                    />
+                                )}
+                            />
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <Controller
+                                    control={editRoundForm.control}
+                                    name="maxSelections"
+                                    render={({ field, fieldState }) => (
+                                        <NumberInput
+                                            label="Maximum scored projects"
+                                            min={2}
+                                            max={50}
+                                            value={field.value}
+                                            onValueChange={(value) => field.onChange(value ?? 10)}
+                                            {...(fieldState.error?.message === undefined
+                                                ? {}
+                                                : { error: fieldState.error.message })}
+                                        />
+                                    )}
+                                />
+                                <Controller
+                                    control={editRoundForm.control}
+                                    name="maxVotesPerUser"
+                                    render={({ field, fieldState }) => (
+                                        <NumberInput
+                                            label="Per-voter cap"
+                                            description="0 means only the scored-project limit applies."
+                                            min={0}
+                                            max={50}
+                                            value={field.value}
+                                            onValueChange={(value) => field.onChange(value ?? 0)}
+                                            {...(fieldState.error?.message === undefined
+                                                ? {}
+                                                : { error: fieldState.error.message })}
+                                        />
+                                    )}
+                                />
+                            </div>
+                            <div className="grid gap-4 sm:grid-cols-2">
+                                <FormField name="opensAt" label="Opens at" optionalLabel="optional">
+                                    {(field) => (
+                                        <Input
+                                            {...field}
+                                            type="datetime-local"
+                                            value={field.value}
+                                        />
+                                    )}
+                                </FormField>
+                                <FormField
+                                    name="closesAt"
+                                    label="Closes at"
+                                    optionalLabel="optional"
+                                >
+                                    {(field) => (
+                                        <Input
+                                            {...field}
+                                            type="datetime-local"
+                                            value={field.value}
+                                        />
+                                    )}
+                                </FormField>
+                            </div>
+                            <DialogFooter>
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setEditingRound(null)}
+                                >
+                                    Cancel
+                                </Button>
+                                <Button type="submit" loading={updateRound.isPending}>
+                                    Save changes
+                                </Button>
+                            </DialogFooter>
+                        </div>
+                    </Form>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }

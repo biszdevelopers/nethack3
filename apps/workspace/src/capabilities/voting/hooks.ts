@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "@nethack/api-client";
-import type { Ballot, CastBallotRequest, CreateVotingRoundRequest } from "@nethack/contracts";
+import type {
+    Ballot,
+    CastBallotRequest,
+    CreateVotingRoundRequest,
+    UpdateVotingRoundRequest,
+} from "@nethack/contracts";
 import { api } from "../../application/api.js";
 import { queryKeys } from "../shared/query-keys.js";
 
@@ -77,7 +82,7 @@ export function useCreateRound(organizationId: string | null, editionId: string 
 export function useRoundTransition(
     organizationId: string | null,
     editionId: string | null,
-    action: "open" | "close" | "publish",
+    action: "open" | "close" | "publish" | "reopen",
 ) {
     const queryClient = useQueryClient();
     return useMutation({
@@ -91,7 +96,63 @@ export function useRoundTransition(
             if (action === "close") {
                 return api.voting.closeRound(organizationId, roundId);
             }
+            if (action === "reopen") {
+                return api.voting.reopenRound(organizationId, roundId);
+            }
             return api.voting.publishRound(organizationId, roundId);
+        },
+        onSuccess: async () => {
+            if (editionId === null) {
+                return;
+            }
+            await Promise.all([
+                queryClient.invalidateQueries({
+                    queryKey: queryKeys.votingRounds(editionId),
+                }),
+                queryClient.invalidateQueries({
+                    queryKey: queryKeys.editionResults(editionId),
+                }),
+            ]);
+        },
+    });
+}
+
+export function useUpdateRound(organizationId: string | null, editionId: string | null) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async (input: {
+            readonly roundId: string;
+            readonly values: UpdateVotingRoundRequest;
+        }) => {
+            if (organizationId === null) {
+                throw new Error("Select an organization first.");
+            }
+            return api.voting.updateRound(organizationId, input.roundId, input.values);
+        },
+        onSuccess: async () => {
+            if (editionId === null) {
+                return;
+            }
+            await Promise.all([
+                queryClient.invalidateQueries({
+                    queryKey: queryKeys.votingRounds(editionId),
+                }),
+                queryClient.invalidateQueries({
+                    queryKey: queryKeys.editionResults(editionId),
+                }),
+            ]);
+        },
+    });
+}
+
+export function useDeleteRound(organizationId: string | null, editionId: string | null) {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: async (roundId: string) => {
+            if (organizationId === null) {
+                throw new Error("Select an organization first.");
+            }
+            return api.voting.deleteRound(organizationId, roundId);
         },
         onSuccess: async () => {
             if (editionId === null) {
