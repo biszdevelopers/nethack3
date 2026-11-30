@@ -17,6 +17,13 @@ describe("OrganizationRules", () => {
         }
     });
 
+    it("only allows owners to change membership roles", () => {
+        expect(() => OrganizationRules.assertCanChangeRole("owner")).not.toThrow();
+        for (const role of ["organizer", "judge", "participant"] as const) {
+            expect(() => OrganizationRules.assertCanChangeRole(role)).toThrow(ForbiddenError);
+        }
+    });
+
     it("prevents removing or demoting the last owner", () => {
         expect(() => OrganizationRules.assertRoleChangeIsSafe("owner", "organizer", 1)).toThrow(
             ConflictError,

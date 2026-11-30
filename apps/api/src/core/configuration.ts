@@ -65,6 +65,8 @@ const environmentSchema = z.object({
         .default(1024 * 1024),
     RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100000).default(1200),
     RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
+    AUTH_LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100000).default(60),
+    AUTH_CALLBACK_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100000).default(120),
 
     SMTP_URL: optionalUrl,
     EMAIL_FROM: z.string().default("nethack <no-reply@nethack.local>"),
@@ -128,6 +130,8 @@ export interface AppConfig {
     readonly rateLimit: {
         readonly max: number;
         readonly windowMs: number;
+        readonly loginMax: number;
+        readonly callbackMax: number;
     };
     readonly smtpUrl: string | null;
     readonly emailFrom: string;
@@ -223,6 +227,11 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
     if (isProduction && parsed.BASIS_AUTH_CLIENT_ID === "nethack-dev") {
         throw new Error("The development Basis Auth client ID must not be used in production.");
     }
+    if (isProduction && parsed.BASIS_AUTH_RESOURCE_SECRET === "nethack-dev-resource-secret") {
+        throw new Error(
+            "The development Basis Auth resource secret must not be used in production.",
+        );
+    }
     if (isProduction && parsed.BASIS_AUTH_ALLOW_INSECURE_HTTP) {
         throw new Error("BASIS_AUTH_ALLOW_INSECURE_HTTP is forbidden in production.");
     }
@@ -273,6 +282,8 @@ export function loadConfiguration(env: NodeJS.ProcessEnv = process.env): AppConf
         rateLimit: Object.freeze({
             max: parsed.RATE_LIMIT_MAX,
             windowMs: parsed.RATE_LIMIT_WINDOW_MS,
+            loginMax: parsed.AUTH_LOGIN_RATE_LIMIT_MAX,
+            callbackMax: parsed.AUTH_CALLBACK_RATE_LIMIT_MAX,
         }),
         smtpUrl: parsed.SMTP_URL,
         emailFrom: parsed.EMAIL_FROM,

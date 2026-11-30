@@ -31,9 +31,9 @@ export interface VoteTally {
     readonly totalStars: number;
     /**
      * Unit-weighted People's Choice average: the mean stars within each voting
-     * unit (a team, or one teamless voter) averaged across the units that
-     * scored this submission. A large team therefore cannot outweigh a small
-     * one.
+     * unit (a team, or one teamless voter) averaged across every unit that cast
+     * a ballot in the round. Units that left this submission unselected count
+     * as zero, so a large team cannot outweigh a small one.
      */
     readonly averageStars: number;
 }
@@ -71,7 +71,9 @@ export function votingUnitId(userId: string, teamId: string | null): string {
  * Tallies eligible ballots into unit-weighted submission results. Ballots from
  * inactive teams and from teamless participants are dropped from turnout and
  * totals. Scores for submissions that are no longer votable, or whose team is
- * inactive, are ignored.
+ * inactive, are ignored. Every eligible voting unit that cast a ballot counts
+ * in the denominator; a unit that left a submission unselected contributes a
+ * zero.
  */
 export function tallyVoteUnits(
     ballots: readonly BallotRowInput[],
@@ -90,6 +92,7 @@ export function tallyVoteUnits(
             totalStars: number;
         }
     >();
+    const eligibleUnitIds = new Set<string>();
     let totalBallots = 0;
 
     for (const ballot of ballots) {
@@ -107,6 +110,7 @@ export function tallyVoteUnits(
         }
         totalBallots += 1;
         const unitId = votingUnitId(ballot.userId, voterTeamId);
+        eligibleUnitIds.add(unitId);
         for (const score of ballot.scores) {
             if (!votableSubmissionIds.has(score.submissionId)) {
                 continue;
@@ -137,9 +141,9 @@ export function tallyVoteUnits(
             votes: entry.votes,
             totalStars: entry.totalStars,
             averageStars:
-                entry.unitSums.size === 0
+                eligibleUnitIds.size === 0
                     ? 0
-                    : Math.round((sumOfUnitMeans / entry.unitSums.size) * 100) / 100,
+                    : Math.round((sumOfUnitMeans / eligibleUnitIds.size) * 100) / 100,
         });
     }
     return { totalBallots, tallies };

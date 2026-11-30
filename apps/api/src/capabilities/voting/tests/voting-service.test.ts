@@ -410,7 +410,11 @@ describe("VotingService.removeSubmissionVotes", () => {
     it("deletes and audits the submission's votes", async () => {
         const { service, deleteVotesForSubmission, auditEntries } = harness();
 
-        const removed = await service.removeSubmissionVotes(ORGANIZATION_ID, OTHER_SUBMISSION_ID);
+        const removed = await service.removeSubmissionVotes(
+            { userId: ORGANIZER_ID, ip: "203.0.113.7" },
+            ORGANIZATION_ID,
+            OTHER_SUBMISSION_ID,
+        );
 
         expect(removed).toBe(2);
         expect(deleteVotesForSubmission).toHaveBeenCalledWith(
@@ -421,7 +425,7 @@ describe("VotingService.removeSubmissionVotes", () => {
         expect(auditEntries).toEqual([
             {
                 organizationId: ORGANIZATION_ID,
-                actorUserId: null,
+                actorUserId: ORGANIZER_ID,
                 action: "voting.votes.cleared",
                 entityType: "submission",
                 entityId: OTHER_SUBMISSION_ID,
@@ -429,7 +433,7 @@ describe("VotingService.removeSubmissionVotes", () => {
                     submissionId: OTHER_SUBMISSION_ID,
                     removedVotes: 2,
                 },
-                ip: null,
+                ip: "203.0.113.7",
             },
         ]);
     });

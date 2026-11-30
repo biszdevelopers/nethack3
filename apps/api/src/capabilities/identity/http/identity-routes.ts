@@ -25,7 +25,7 @@ import { ProfileThemeRepository } from "../infrastructure/profile-theme-reposito
 
 const publicUserParams = z.object({ userId: idSchema });
 
-const LOGIN_FLOW_COOKIE_PATH = "/api/v1/auth";
+const LOGIN_FLOW_COOKIE_PATH = "/";
 
 export async function registerIdentityRoutes(
     app: NethackServer,
@@ -41,14 +41,24 @@ export async function registerIdentityRoutes(
         "/api/v1/auth/login",
         {
             schema: { querystring: loginQuerySchema, hide: true },
-            config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
+            config: {
+                rateLimit: {
+                    max: context.config.rateLimit.loginMax,
+                    timeWindow: "1 minute",
+                },
+            },
         },
         async (request, reply) => {
             const returnTo = normalizeReturnTo(
                 request.query.returnTo ?? null,
                 context.config.origins.workspace,
             );
-            const result = await context.auth.login.start(returnTo, guard.requestMetadata(request));
+            const previousSession = request.cookies[context.config.session.cookieName];
+            const result = await context.auth.login.start(
+                returnTo,
+                guard.requestMetadata(request),
+                typeof previousSession === "string" ? previousSession : null,
+            );
             reply.setCookie(loginFlowCookieName, result.state, {
                 httpOnly: true,
                 secure: context.config.isProduction,
@@ -64,11 +74,22 @@ export async function registerIdentityRoutes(
         "/api/v1/auth/callback",
         {
             schema: { querystring: callbackQuerySchema, hide: true },
-            config: { rateLimit: { max: 120, timeWindow: "1 minute" } },
+            config: {
+                rateLimit: {
+                    max: context.config.rateLimit.callbackMax,
+                    timeWindow: "1 minute",
+                },
+            },
         },
         async (request, reply) => {
             const previousSession = request.cookies[context.config.session.cookieName];
             const flowState = request.cookies[loginFlowCookieName] ?? null;
+            // The transaction is consumed by the callback regardless of outcome,
+            // so clear the flow cookie before the result is known.
+            reply.clearCookie(loginFlowCookieName, {
+                path: LOGIN_FLOW_COOKIE_PATH,
+                secure: context.config.isProduction,
+            });
             const result = await context.auth.login.complete(
                 new URLSearchParams(
                     Object.entries(request.query).filter(
@@ -79,7 +100,6 @@ export async function registerIdentityRoutes(
                 typeof previousSession === "string" ? previousSession : null,
                 flowState,
             );
-            reply.clearCookie(loginFlowCookieName, { path: LOGIN_FLOW_COOKIE_PATH });
             if (result.sessionToken.length > 0) {
                 reply.setCookie(
                     context.config.session.cookieName,

@@ -3,7 +3,7 @@ import { idSchema, isoDateTimeSchema } from "../common/schemas.js";
 
 export const BALLOT_TOTAL_STARS = 10;
 export const BALLOT_MAX_STARS_PER_SUBMISSION = 5;
-export const BALLOT_REASONING_MAX_LENGTH = 2000;
+export const BALLOT_REASONING_MAX_LENGTH = 10_000;
 
 export const votingRoundStatusSchema = z.enum(["draft", "open", "closed", "published"]);
 export type VotingRoundStatus = z.infer<typeof votingRoundStatusSchema>;

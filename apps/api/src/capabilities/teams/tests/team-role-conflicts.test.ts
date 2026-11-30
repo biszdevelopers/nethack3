@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "../../../authentication/types.js";
 import type { Clock } from "../../../core/clock.js";
-import { ConflictError } from "../../../core/errors.js";
+import { ConflictError, ForbiddenError } from "../../../core/errors.js";
 import type { AuditLogger } from "../../../infrastructure/audit/audit-logger.js";
 import type {
     DatabaseConnection,
@@ -178,5 +178,17 @@ describe("TeamService role conflicts", () => {
         await expect(
             teams.acceptInvitationById(auth(), organizationId, invitation().id, null),
         ).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it("refuses a removed or suspended member accepting an invitation", async () => {
+        const { service: teams, transaction } = service({
+            role: null,
+            invitation: invitation(),
+        });
+
+        await expect(
+            teams.acceptInvitationById(auth(), organizationId, invitation().id, null),
+        ).rejects.toBeInstanceOf(ForbiddenError);
+        expect(transaction).toHaveBeenCalledTimes(1);
     });
 });

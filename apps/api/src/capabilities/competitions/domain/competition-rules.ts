@@ -56,8 +56,23 @@ const THEME_PUBLISHED_STATUSES: ReadonlySet<CompetitionEditionStatus> = new Set(
     "archived",
 ]);
 
+/**
+ * Public phases in which published projects are part of the showcase. The
+ * projects capability enforces the same set; competition DTOs must agree so a
+ * running edition cannot leak project titles, summaries, or counts.
+ */
+const PROJECT_SHOWCASE_STATUSES: ReadonlySet<CompetitionEditionStatus> = new Set([
+    "voting",
+    "completed",
+    "archived",
+]);
+
 export function isThemePublished(status: CompetitionEditionStatus): boolean {
     return THEME_PUBLISHED_STATUSES.has(status);
+}
+
+export function isProjectShowcasePublished(status: CompetitionEditionStatus): boolean {
+    return PROJECT_SHOWCASE_STATUSES.has(status);
 }
 
 export class CompetitionRules {
@@ -82,8 +97,8 @@ export class CompetitionRules {
 
     /**
      * Missing details that block draft -> published. Judging rubric readiness is
-     * owned by the judging capability and is surfaced by administration
-     * preflight instead, so it cannot be checked here without a dependency cycle.
+     * owned by the judging capability, so the composition root injects it as an
+     * additional blocker instead of creating a dependency cycle here.
      */
     static activationBlockers(edition: EditionActivationState): readonly string[] {
         const blockers: string[] = [];
@@ -105,11 +120,23 @@ export class CompetitionRules {
         return blockers;
     }
 
-    static assertActivationReady(edition: EditionActivationState): void {
-        const blockers = CompetitionRules.activationBlockers(edition);
+    static assertActivationReady(
+        edition: EditionActivationState,
+        additionalBlockers: readonly string[] = [],
+    ): void {
+        const blockers = [...CompetitionRules.activationBlockers(edition), ...additionalBlockers];
         if (blockers.length > 0) {
             throw new ConflictError(
                 `The edition is not ready to publish. Missing: ${blockers.join(", ")}.`,
+            );
+        }
+    }
+
+    /** Board approval is a draft-time decision; public phases must not revoke it. */
+    static assertBoardApprovalRevocable(status: CompetitionEditionStatus): void {
+        if (status !== "draft") {
+            throw new ConflictError(
+                "Board approval can only be revoked while the edition is a draft.",
             );
         }
     }

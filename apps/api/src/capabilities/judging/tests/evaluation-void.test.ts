@@ -122,6 +122,17 @@ class FakeRepository {
         this.evaluation = evaluation;
     }
 
+    async findAssignment(
+        _db: DatabaseExecutor,
+        organizationId: string,
+        assignmentId: string,
+    ): Promise<AssignmentRow | null> {
+        return this.assignment.organizationId === organizationId &&
+            this.assignment.id === assignmentId
+            ? this.assignment
+            : null;
+    }
+
     async findAssignmentForUpdate(
         _session: DatabaseSession,
         organizationId: string,
@@ -322,6 +333,14 @@ describe("JudgingService.voidEvaluation", () => {
                     assignmentId: ASSIGNMENT_ID,
                     submissionId: SUBMISSION_ID,
                     judgeUserId: JUDGE_ID,
+                    before: {
+                        evaluationId: EVALUATION_ID,
+                        assignmentId: ASSIGNMENT_ID,
+                        submissionId: SUBMISSION_ID,
+                        judgeUserId: JUDGE_ID,
+                        status: "submitted",
+                        weightedScore: 87.5,
+                    },
                 },
                 ip: "203.0.113.10",
             });

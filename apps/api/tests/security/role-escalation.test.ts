@@ -325,6 +325,20 @@ describe("role escalation and least privilege", () => {
         });
         expectForbidden(addMemberResponse, "organizer member administration");
 
+        const selfPromotion = await request(fixture.organizer, {
+            method: "PATCH",
+            url: `/api/v1/organizations/${fixture.organizationId}/administration/users/${fixture.organizer.userId}`,
+            payload: { role: "owner" },
+        });
+        expectForbidden(selfPromotion, "organizer self-promotion to owner");
+
+        const ownerDemotion = await request(fixture.organizer, {
+            method: "PATCH",
+            url: `/api/v1/organizations/${fixture.organizationId}/administration/users/${fixture.owner.userId}`,
+            payload: { role: "participant" },
+        });
+        expectForbidden(ownerDemotion, "organizer demoting the owner");
+
         const administrators = await queryAsOwner<{ count: string }>(
             "select count(*)::text as count from global_administrators",
         );

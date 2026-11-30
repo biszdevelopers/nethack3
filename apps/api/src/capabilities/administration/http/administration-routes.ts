@@ -272,7 +272,7 @@ export async function registerAdministrationRoutes(
                 auth,
                 request.params.organizationId,
             );
-            guard.requireOrganizer(access);
+            guard.requireOwner(access);
             await service.updateOrganizationUserRole(
                 auth,
                 request.params.organizationId,

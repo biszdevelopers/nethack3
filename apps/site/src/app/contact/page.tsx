@@ -44,6 +44,7 @@ function linkHost(value: string): string {
 
 export default async function ContactPage(): Promise<ReactNode> {
     const workspaceOrigin = process.env.WORKSPACE_ORIGIN ?? "http://localhost:5173";
+    const platformContact = process.env.PLATFORM_CONTACT_EMAIL?.trim() || null;
     const competitions = await getCompetitions()
         .then((page) => page.items)
         .catch(() => []);
@@ -65,17 +66,40 @@ export default async function ContactPage(): Promise<ReactNode> {
                     publishes it. Choose the request type below so it reaches the people who can
                     resolve it.
                 </p>
-                <Alert
-                    variant="soft"
-                    tone="neutral"
-                    title="No platform-wide address is published here"
-                    icon={<MessageSquare className="size-4" />}
-                >
-                    <p>
-                        Contact details belong to the organization operating this deployment, so
-                        this page does not list a platform-wide address.
-                    </p>
-                </Alert>
+                {platformContact === null ? (
+                    <Alert
+                        variant="soft"
+                        tone="neutral"
+                        title="No platform-wide address is published here"
+                        icon={<MessageSquare className="size-4" />}
+                    >
+                        <p>
+                            Contact details belong to the organization operating this deployment, so
+                            this page does not list a platform-wide address.
+                        </p>
+                    </Alert>
+                ) : (
+                    <Card variant="soft">
+                        <CardHeader>
+                            <CardTitle className="flex items-center gap-2">
+                                <Mail className="size-4 text-primary" aria-hidden="true" />
+                                Platform support
+                            </CardTitle>
+                        </CardHeader>
+                        <CardContent className="flex flex-col gap-2 text-sm leading-7 text-ink-muted">
+                            <p>
+                                For account, access, or platform defects, email the deployment
+                                operator.
+                            </p>
+                            <a
+                                href={`mailto:${platformContact}`}
+                                className="text-primary underline underline-offset-2 hover:text-primary-hover"
+                            >
+                                {platformContact}
+                            </a>
+                        </CardContent>
+                    </Card>
+                )}
             </Reveal>
 
             {competitionContacts.length === 0 ? null : (

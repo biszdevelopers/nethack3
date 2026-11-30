@@ -351,7 +351,7 @@ export type EvaluationScore = z.infer<typeof evaluationScoreSchema>;
 export const saveEvaluationRequestSchema = z
     .object({
         scores: z.array(evaluationScoreSchema).max(20),
-        overallComment: z.string().max(4000).default(""),
+        overallComment: z.string().max(10_000).default(""),
     })
     .strict();
 export type SaveEvaluationRequest = z.infer<typeof saveEvaluationRequestSchema>;
@@ -582,7 +582,7 @@ export const updateJudgingSettingsRequestSchema = z
     .strict();
 export type UpdateJudgingSettingsRequest = z.infer<typeof updateJudgingSettingsRequestSchema>;
 
-export const MIN_JUDGE_COMMENT_LENGTH = 20;
+export const MIN_JUDGE_COMMENT_LENGTH = 10;
 
 export const JUDGE_COMMENT_TOO_SHORT = `Write at least ${String(MIN_JUDGE_COMMENT_LENGTH)} characters of feedback after trimming.`;
 export const JUDGE_COMMENT_TEMPLATE_ERROR =

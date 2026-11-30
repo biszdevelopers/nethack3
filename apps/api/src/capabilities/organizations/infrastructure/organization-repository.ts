@@ -413,6 +413,7 @@ export class OrganizationRepository {
             action: string | null;
             entityType: string | null;
             actorUserId: string | null;
+            editionId: string | null;
         },
     ): Promise<
         readonly {
@@ -439,6 +440,13 @@ export class OrganizationRepository {
         }
         if (options.actorUserId !== null) {
             conditions.push(eq(auditLogs.actorUserId, options.actorUserId));
+        }
+        if (options.editionId !== null) {
+            conditions.push(sql`(
+                ${auditLogs.metadata}->>'editionId' = ${options.editionId}
+                or (${auditLogs.entityType} = 'competition_edition' and ${auditLogs.entityId} = ${options.editionId})
+                or (${auditLogs.entityType} = 'competition_edition' and ${auditLogs.metadata}->>'editionId' = ${options.editionId})
+            )`);
         }
         return db
             .select({

@@ -31,9 +31,12 @@ function service(options: { readonly currentRole: OrganizationRole; readonly has
     } as unknown as DatabaseSession;
     let nextRole = options.currentRole;
     const repository = {
-        membership: async () => ({ role: options.currentRole, status: "active" }),
+        membership: async (_db: unknown, _organizationId: string, userId: string) => ({
+            role: userId === actorId ? "owner" : options.currentRole,
+            status: "active",
+        }),
         lockMemberships: async () => [
-            { userId: actorId, role: "organizer", status: "active" },
+            { userId: actorId, role: "owner", status: "active" },
             { userId: ownerId, role: "owner", status: "active" },
             { userId: targetId, role: options.currentRole, status: "active" },
         ],

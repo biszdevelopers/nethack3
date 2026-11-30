@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema, isoDateTimeSchema } from "../common/schemas.js";
+import { teamStatusSchema } from "../teams/schemas.js";
 
 /** Public rankings and scores appear only once this many evaluations are submitted. */
 export const MINIMUM_PUBLIC_REVIEWS = 3;
@@ -201,6 +202,7 @@ export const publicCertificateSchema = z.object({
     team: z.object({
         id: idSchema,
         name: z.string(),
+        status: teamStatusSchema,
     }),
     project: z
         .object({

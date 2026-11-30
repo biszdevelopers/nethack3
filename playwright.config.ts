@@ -47,6 +47,8 @@ const sharedEnvironment: Record<string, string> = {
     STORAGE_ROOT,
     RATE_LIMIT_MAX: "100000",
     RATE_LIMIT_WINDOW_MS: "60000",
+    AUTH_LOGIN_RATE_LIMIT_MAX: "100000",
+    AUTH_CALLBACK_RATE_LIMIT_MAX: "100000",
     API_DOCS_ENABLED: "false",
     LOG_LEVEL: "info",
 };

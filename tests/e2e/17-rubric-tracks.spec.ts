@@ -161,9 +161,9 @@ test.describe("rubric tracks, templates, versions, and the score curve", () => {
                         "Replace every double-braced template placeholder with your own observation.",
                     ),
                 ).toBeVisible();
-                await judgePage.getByLabel("Overall comment").fill("Too short.");
+                await judgePage.getByLabel("Overall comment").fill("Short.");
                 await expect(
-                    judgePage.getByText("Write at least 20 characters of feedback after trimming."),
+                    judgePage.getByText("Write at least 10 characters of feedback after trimming."),
                 ).toBeVisible();
                 await expect(judgePage.getByRole("button", { name: "Save draft" })).toBeEnabled();
                 await judgePage.getByLabel("Overall comment").fill("Clear and useful feedback.");

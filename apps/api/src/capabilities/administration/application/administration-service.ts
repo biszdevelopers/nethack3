@@ -162,7 +162,11 @@ export class AdministrationService {
                         action: "administration.global_administrator.granted",
                         entityType: "global_administrator",
                         entityId: user.id,
-                        metadata: { reason: input.reason },
+                        metadata: {
+                            reason: input.reason,
+                            before: { isGlobalAdministrator: false },
+                            after: { isGlobalAdministrator: true },
+                        },
                         ip,
                     });
                     const created = await this.repository.findAdministrator(session.db, user.id);
@@ -204,7 +208,11 @@ export class AdministrationService {
                     action: "administration.global_administrator.revoked",
                     entityType: "global_administrator",
                     entityId: userId,
-                    metadata: { reason: input.reason },
+                    metadata: {
+                        reason: input.reason,
+                        before: { isGlobalAdministrator: true },
+                        after: { isGlobalAdministrator: false },
+                    },
                     ip,
                 });
             },

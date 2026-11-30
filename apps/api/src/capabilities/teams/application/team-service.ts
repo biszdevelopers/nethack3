@@ -217,7 +217,11 @@ export class TeamService {
             action: "team.locked",
             entityType: "team",
             entityId: teamId,
-            metadata: { lockedAt: at.toISOString() },
+            metadata: {
+                lockedAt: at.toISOString(),
+                before: { locked: false },
+                after: { locked: true },
+            },
         });
     }
 
@@ -241,7 +245,11 @@ export class TeamService {
             action: "team.unlocked",
             entityType: "team",
             entityId: teamId,
-            metadata: { unlockedAt: at.toISOString() },
+            metadata: {
+                unlockedAt: at.toISOString(),
+                before: { locked: true },
+                after: { locked: false },
+            },
         });
     }
 
@@ -277,7 +285,13 @@ export class TeamService {
                     action: "team.updated",
                     entityType: "team",
                     entityId: teamId,
-                    metadata: { fields: ["status", "statusReason"], status, reason: statusReason },
+                    metadata: {
+                        fields: ["status", "statusReason"],
+                        status,
+                        reason: statusReason,
+                        before: { status: team.status, statusReason: team.statusReason },
+                        after: { status, statusReason },
+                    },
                     ip: actor.ip,
                 });
             },
@@ -401,7 +415,13 @@ export class TeamService {
                     action: "team.status.overridden",
                     entityType: "team",
                     entityId: teamId,
-                    metadata: { from: team.status, status, reason: statusReason },
+                    metadata: {
+                        from: team.status,
+                        status,
+                        reason: statusReason,
+                        before: { status: team.status },
+                        after: { status },
+                    },
                     ip: actor.ip,
                 });
             },
@@ -808,7 +828,7 @@ export class TeamService {
         }
         TeamRules.assertInvitationMatchesEmail(preview.email, auth.user.email);
         TeamRules.assertInvitationPending(preview.status, preview.expiresAt, this.clock.now());
-        TeamRules.assertParticipantRole(
+        TeamRules.assertActiveParticipantRole(
             await this.organizations.getMembershipRole(preview.organizationId, auth.user.id),
         );
         if (
@@ -1199,6 +1219,7 @@ export class TeamService {
                     isOrganizer(organizationRole),
                 );
                 TeamRules.assertActiveTeam(team.status);
+                TeamRules.assertNotLocked(team.lockedAt);
                 const edition = await this.resolveEdition(organizationId, team.editionId);
                 TeamRules.assertSubmissionsOpen(edition, this.clock.now());
                 if (team.captainUserId === targetUserId) {
@@ -1231,6 +1252,8 @@ export class TeamService {
                     metadata: {
                         previousCaptainUserId: team.captainUserId,
                         captainUserId: targetUserId,
+                        before: { captainUserId: team.captainUserId },
+                        after: { captainUserId: targetUserId },
                     },
                     ip,
                 });
@@ -1394,7 +1417,17 @@ export class TeamService {
             action: "team.force_deleted",
             entityType: "team",
             entityId: team.id,
-            metadata: { name: team.name, editionId: team.editionId, memberCount },
+            metadata: {
+                name: team.name,
+                editionId: team.editionId,
+                memberCount,
+                before: {
+                    teamId: team.id,
+                    name: team.name,
+                    editionId: team.editionId,
+                    status: team.status,
+                },
+            },
             ip: actor.ip,
         });
     }
@@ -1444,6 +1477,8 @@ export class TeamService {
                 name: team.name,
                 memberCount: members.length,
                 revokedInvitations,
+                before: { name: team.name, status: team.status },
+                after: { name: team.name, status: "disbanded" },
             },
             ip,
         });

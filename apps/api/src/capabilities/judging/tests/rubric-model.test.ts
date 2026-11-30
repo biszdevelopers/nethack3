@@ -238,6 +238,8 @@ describe("score curve", () => {
                     teamId: null,
                     teamName: null,
                     teamStatus: null,
+                    divisionId: null,
+                    submissionSubmittedAt: null,
                     judgeUserId: "j",
                     judgeDisplayName: "Judge",
                     evaluationStatus: "submitted",

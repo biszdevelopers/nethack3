@@ -41,7 +41,7 @@ disqualified        -> terminal
 
 ## Versioning and deadlines
 
-- A revision is allowed while the submission is `draft`, `submitted`, or `changes_requested`.
+- A revision is allowed while the submission is `draft` or `changes_requested`. After the first submission, only an organizer reopen returns it to an editable state.
 - `POST /versions` locks the submission row with `SELECT ... FOR UPDATE`, then inserts `currentVersion + 1`. `submission_versions_submission_version_unique` is the final defense against concurrent writers.
 - The edition must be one of `published`, `registration_open`, `registration_closed`, or `active`; `judging`, `voting`, `completed`, and `archived` reject. This is the same shared window rule that gates team and project changes. `startsAt`/`endsAt` are compared with `ctx.clock.now()`, never client time. `endsAt` is the hard deadline (`The submission deadline has passed.`). An organizer reopen clears the lock but does not move the deadline.
 - `submit=true` sets `status = submitted` and `submittedAt`; saving without `submit` keeps the current status (a draft stays a draft).

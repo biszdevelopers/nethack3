@@ -187,6 +187,15 @@ export class OrganizationService {
         targetUserId: string,
         role: OrganizationRole,
     ): Promise<OrganizationMembership> {
+        const actorMembership = await this.repository.membership(
+            this.database.db,
+            organizationId,
+            actor.userId,
+        );
+        if (actorMembership === null || actorMembership.status !== "active") {
+            throw new ForbiddenError("You are not an active member of this organization.");
+        }
+        OrganizationRules.assertCanChangeRole(actorMembership.role);
         const current = await this.repository.membership(
             this.database.db,
             organizationId,
@@ -202,6 +211,11 @@ export class OrganizationService {
             { organizationId, userId: actor.userId },
             async (session) => {
                 const memberships = await this.repository.lockMemberships(session, organizationId);
+                const lockedActor = memberships.find((row) => row.userId === actor.userId);
+                if (lockedActor === undefined || lockedActor.status !== "active") {
+                    throw new ForbiddenError("You are not an active member of this organization.");
+                }
+                OrganizationRules.assertCanChangeRole(lockedActor.role);
                 const target = memberships.find((row) => row.userId === targetUserId);
                 if (target === undefined) {
                     throw new NotFoundError("The membership was not found.");
@@ -472,16 +486,26 @@ export class OrganizationService {
         if (input.role !== undefined && input.role !== membership.role) {
             await this.assertRoleFitsTeamMembership(organizationId, targetUserId, input.role);
         }
-        const ownerCount = await this.repository.countOwners(this.database.db, organizationId);
-        if (input.role !== undefined) {
-            OrganizationRules.assertRoleChangeIsSafe(membership.role, input.role, ownerCount);
-        }
-        if (input.status === "suspended" && membership.role === "owner") {
-            OrganizationRules.assertRemovalIsSafe(membership.role, ownerCount);
-        }
         await this.database.transaction(
             { organizationId, userId: auth.user.id },
             async (session) => {
+                const memberships = await this.repository.lockMemberships(session, organizationId);
+                const actor = memberships.find((row) => row.userId === auth.user.id);
+                if (actor === undefined || actor.status !== "active") {
+                    throw new ForbiddenError("You are not an active member of this organization.");
+                }
+                OrganizationRules.assertCanChangeRole(actor.role);
+                const target = memberships.find((row) => row.userId === targetUserId);
+                if (target === undefined) {
+                    throw new NotFoundError("The membership was not found.");
+                }
+                const ownerCount = memberships.filter((row) => row.role === "owner").length;
+                if (input.role !== undefined) {
+                    OrganizationRules.assertRoleChangeIsSafe(target.role, input.role, ownerCount);
+                }
+                if (input.status === "suspended" && target.role === "owner") {
+                    OrganizationRules.assertRemovalIsSafe(target.role, ownerCount);
+                }
                 const updated = await this.repository.updateMembership(
                     session,
                     organizationId,
@@ -625,6 +649,7 @@ export class OrganizationService {
             action: string | null;
             entityType: string | null;
             actorUserId: string | null;
+            editionId: string | null;
         },
     ) {
         const rows = await this.repository.auditPage(this.database.db, organizationId, options);

@@ -32,4 +32,24 @@ describe("login route rate limiting", () => {
         expect(statuses).toContain(429);
         expect(statuses.filter((status) => status === 302).length).toBeLessThan(70);
     });
+
+    it("does not let rotating credentials reset the per-route quota", async () => {
+        let limited = false;
+        for (let attempt = 0; attempt < 70; attempt += 1) {
+            const response = await harness.runtime.app.inject({
+                method: "GET",
+                url: "/api/v1/auth/login",
+                remoteAddress: "203.0.113.10",
+                headers: {
+                    authorization: `Bearer rotating-credential-${attempt}`,
+                    cookie: `__Host-nethack_session=rotating-session-${attempt}`,
+                },
+            });
+            if (response.statusCode === 429) {
+                limited = true;
+                break;
+            }
+        }
+        expect(limited).toBe(true);
+    });
 });

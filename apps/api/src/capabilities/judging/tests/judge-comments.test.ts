@@ -17,9 +17,9 @@ const identity = {
 } as const;
 
 describe("judge comment rules", () => {
-    it("requires at least 20 characters after trimming", () => {
-        expect(MIN_JUDGE_COMMENT_LENGTH).toBe(20);
-        expect(judgeCommentIssue("   Too short.   ", identity)).toBe(JUDGE_COMMENT_TOO_SHORT);
+    it("requires at least 10 characters after trimming", () => {
+        expect(MIN_JUDGE_COMMENT_LENGTH).toBe(10);
+        expect(judgeCommentIssue("   Short.   ", identity)).toBe(JUDGE_COMMENT_TOO_SHORT);
         expect(judgeCommentIssue("   A specific and actionable comment.   ", identity)).toBeNull();
     });
 
@@ -62,7 +62,7 @@ describe("judge comment rules", () => {
 
     it("throws a field-scoped validation error on save", () => {
         try {
-            assertJudgeCommentReady("Too short.", identity);
+            assertJudgeCommentReady("Short.", identity);
             expect.unreachable("Expected the comment to be rejected.");
         } catch (error) {
             expect(error).toBeInstanceOf(ValidationError);

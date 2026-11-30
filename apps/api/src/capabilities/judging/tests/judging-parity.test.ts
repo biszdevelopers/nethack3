@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { JudgeAssignmentStatus, SubmissionStatus } from "@nethack/contracts";
+import type {
+    CompetitionEditionStatus,
+    JudgeAssignmentStatus,
+    SubmissionStatus,
+} from "@nethack/contracts";
 import type { AuthContext } from "../../../authentication/types.js";
 import type { Clock } from "../../../core/clock.js";
 import { ConflictError, ValidationError } from "../../../core/errors.js";
@@ -34,6 +38,8 @@ const ASSIGNMENT_ID = "a1000000-0000-4000-8000-000000000006";
 const SUBMISSION_ID = "a1000000-0000-4000-8000-000000000007";
 const OTHER_SUBMISSION_ID = "a1000000-0000-4000-8000-000000000008";
 const JUDGE_ID = "a1000000-0000-4000-8000-000000000009";
+const OTHER_JUDGE_ID = "a1000000-0000-4000-8000-000000000010";
+const TEAM_ID = "a1000000-0000-4000-8000-000000000011";
 const ORGANIZER_ID = "a1000000-0000-4000-8000-00000000000a";
 const PROJECT_ID = "a1000000-0000-4000-8000-00000000000b";
 const EVALUATION_ID = "a1000000-0000-4000-8000-00000000000c";
@@ -102,14 +108,14 @@ const rubric: RubricWithCriteria = {
     ],
 };
 
-function submissionRow(id: string) {
+function submissionRow(id: string, teamId: string | null = null) {
     return {
         id,
         organizationId: ORGANIZATION_ID,
         editionId: EDITION_ID,
         projectId: PROJECT_ID,
         projectSlug: "parity-project",
-        teamId: null,
+        teamId,
         status: "submitted" as SubmissionStatus,
         currentVersion: 1,
         submittedAt: NOW.toISOString(),
@@ -137,14 +143,14 @@ class FakeRepository {
     assignments: ReturnType<typeof baseAssignment>[];
     evaluation: EvaluationWithScores | null = null;
     readonly settings: JudgingSettingsRow | null;
-    readonly configuredAssignments: number;
+    readonly configuredAssignments: number | ReadonlyMap<string, number>;
     readonly createdAssignments: NewAssignmentValues[] = [];
     readonly versions: NewEvaluationVersionValues[] = [];
 
     constructor(options: {
         readonly assignments?: ReturnType<typeof baseAssignment>[];
         readonly settings?: JudgingSettingsRow | null;
-        readonly configuredAssignments?: number;
+        readonly configuredAssignments?: number | ReadonlyMap<string, number>;
     }) {
         this.assignments = options.assignments ?? [assignmentRow()];
         this.settings = options.settings ?? null;
@@ -364,8 +370,15 @@ class FakeRepository {
         return row;
     }
 
-    async countConfiguredAssignmentsForEdition(): Promise<number> {
-        return this.configuredAssignments;
+    async countConfiguredAssignmentsForJudge(
+        _db: DatabaseExecutor,
+        _organizationId: string,
+        _editionId: string,
+        judgeUserId: string,
+    ): Promise<number> {
+        return typeof this.configuredAssignments === "number"
+            ? this.configuredAssignments
+            : (this.configuredAssignments.get(judgeUserId) ?? 0);
     }
 
     async listAssignmentsForJudge(
@@ -396,8 +409,10 @@ class FakeRepository {
 function harness(options: {
     readonly assignments?: ReturnType<typeof baseAssignment>[];
     readonly settings?: JudgingSettingsRow | null;
-    readonly configuredAssignments?: number;
+    readonly configuredAssignments?: number | ReadonlyMap<string, number>;
     readonly submissions?: readonly ReturnType<typeof submissionRow>[];
+    readonly teamHistory?: readonly { readonly teamId: string }[];
+    readonly editionStatus?: CompetitionEditionStatus;
     readonly role?: "judge" | "organizer";
 }) {
     const repository = new FakeRepository(options);
@@ -414,6 +429,8 @@ function harness(options: {
         ): Promise<T> => work(session),
     } as unknown as DatabaseConnection;
     const submissions = options.submissions ?? [submissionRow(SUBMISSION_ID)];
+    const editionStatus = options.editionStatus ?? "judging";
+    const teamHistory = options.teamHistory ?? [];
     const contracts = {
         competitions: {
             async getEdition() {
@@ -421,7 +438,7 @@ function harness(options: {
                     id: EDITION_ID,
                     organizationId: ORGANIZATION_ID,
                     name: "Parity edition",
-                    status: "judging",
+                    status: editionStatus,
                 };
             },
             async listEditions() {
@@ -430,7 +447,7 @@ function harness(options: {
                         id: EDITION_ID,
                         organizationId: ORGANIZATION_ID,
                         name: "Parity edition",
-                        status: "judging",
+                        status: editionStatus,
                     },
                 ];
             },
@@ -459,7 +476,7 @@ function harness(options: {
         },
         teams: {
             async listUserTeamHistory() {
-                return [];
+                return teamHistory;
             },
             async getTeam() {
                 return null;
@@ -630,6 +647,75 @@ describe("JudgingService fallback queue", () => {
         );
     });
 
+    it("gives a queue to an unassigned judge while another judge stays configured", async () => {
+        const { service, auth, repository } = harness({
+            assignments: [
+                assignmentRow({
+                    id: "a1000000-0000-4000-8000-000000000012",
+                    judgeUserId: OTHER_JUDGE_ID,
+                    submissionId: OTHER_SUBMISSION_ID,
+                }),
+            ],
+            configuredAssignments: new Map([[OTHER_JUDGE_ID, 1]]),
+            submissions: [submissionRow(SUBMISSION_ID), submissionRow(OTHER_SUBMISSION_ID)],
+        });
+
+        const items = await service.listMyAssignments(auth, ORGANIZATION_ID, null);
+
+        expect(repository.createdAssignments.map((row) => row.submissionId).toSorted()).toEqual(
+            [SUBMISSION_ID, OTHER_SUBMISSION_ID].toSorted(),
+        );
+        expect(items.map((item) => item.submissionId).toSorted()).toEqual(
+            [SUBMISSION_ID, OTHER_SUBMISSION_ID].toSorted(),
+        );
+    });
+
+    it("creates no fallback rows for a judge who already holds an organizer assignment", async () => {
+        const { service, auth, repository } = harness({
+            assignments: [assignmentRow()],
+            configuredAssignments: new Map([[JUDGE_ID, 1]]),
+            submissions: [submissionRow(SUBMISSION_ID)],
+        });
+
+        const items = await service.listMyAssignments(auth, ORGANIZATION_ID, null);
+
+        expect(repository.createdAssignments).toEqual([]);
+        expect(items.map((item) => item.id)).toEqual([ASSIGNMENT_ID]);
+    });
+
+    it("skips a submission from a team the judge used to be on", async () => {
+        const { service, auth, repository } = harness({
+            assignments: [],
+            configuredAssignments: 0,
+            teamHistory: [{ teamId: TEAM_ID }],
+            submissions: [
+                submissionRow(SUBMISSION_ID, TEAM_ID),
+                submissionRow(OTHER_SUBMISSION_ID),
+            ],
+        });
+
+        await service.listMyAssignments(auth, ORGANIZATION_ID, null);
+
+        expect(repository.createdAssignments.map((row) => row.submissionId)).toEqual([
+            OTHER_SUBMISSION_ID,
+        ]);
+    });
+
+    it("does not reactivate a recused fallback submission", async () => {
+        const { service, auth, repository } = harness({
+            assignments: [assignmentRow({ status: "conflict_declared", assignedByUserId: null })],
+            configuredAssignments: 0,
+            submissions: [submissionRow(SUBMISSION_ID), submissionRow(OTHER_SUBMISSION_ID)],
+        });
+
+        const items = await service.listMyAssignments(auth, ORGANIZATION_ID, null);
+
+        expect(repository.createdAssignments.map((row) => row.submissionId)).toEqual([
+            OTHER_SUBMISSION_ID,
+        ]);
+        expect(items.map((item) => item.submissionId)).toEqual([OTHER_SUBMISSION_ID]);
+    });
+
     it("keeps the explicit scope when an organizer assignment exists", async () => {
         const { service, auth, repository } = harness({
             assignments: [assignmentRow({ assignedByUserId: null })],
@@ -642,6 +728,69 @@ describe("JudgingService fallback queue", () => {
         expect(items).toEqual([]);
         expect(repository.createdAssignments).toEqual([]);
     });
+});
+
+describe("JudgingService publication freeze", () => {
+    const frozenStatuses = ["completed", "archived", "paused"] as const;
+
+    it.each(frozenStatuses)(
+        "refuses judging settings changes while the edition is %s",
+        async (status) => {
+            const { service, auth } = harness({ role: "organizer", editionStatus: status });
+
+            await expect(
+                service.updateJudgingSettings(
+                    auth,
+                    ORGANIZATION_ID,
+                    EDITION_ID,
+                    { open: false },
+                    null,
+                ),
+            ).rejects.toBeInstanceOf(ConflictError);
+        },
+    );
+
+    it.each(frozenStatuses)("refuses bulk assignments while the edition is %s", async (status) => {
+        const { service, auth } = harness({ role: "organizer", editionStatus: status });
+
+        await expect(
+            service.createBulkAssignments(
+                auth,
+                ORGANIZATION_ID,
+                EDITION_ID,
+                {
+                    judgeEmail: "judge@example.com",
+                    rubricId: RUBRIC_ID,
+                    scope: "all",
+                    dueAt: null,
+                    note: "",
+                },
+                null,
+            ),
+        ).rejects.toBeInstanceOf(ConflictError);
+    });
+
+    it.each(frozenStatuses)(
+        "refuses voiding an evaluation while the edition is %s",
+        async (status) => {
+            const { service, auth } = harness({ role: "organizer", editionStatus: status });
+
+            await expect(
+                service.voidEvaluation(auth, ORGANIZATION_ID, ASSIGNMENT_ID, null),
+            ).rejects.toBeInstanceOf(ConflictError);
+        },
+    );
+
+    it.each(frozenStatuses)(
+        "refuses revoking an assignment while the edition is %s",
+        async (status) => {
+            const { service, auth } = harness({ role: "organizer", editionStatus: status });
+
+            await expect(
+                service.revokeAssignment(auth, ORGANIZATION_ID, ASSIGNMENT_ID, null),
+            ).rejects.toBeInstanceOf(ConflictError);
+        },
+    );
 });
 
 describe("JudgingService judging gate", () => {

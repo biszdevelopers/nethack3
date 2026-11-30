@@ -401,6 +401,8 @@ describe("CompetitionService.lifecycle", () => {
                 action: item.action,
                 previousStatus: item.from,
                 nextStatus: item.to,
+                before: { status: item.from, statusBeforePause: item.before },
+                after: { status: item.to, statusBeforePause: item.beforeAfter },
             },
             ip: "203.0.113.10",
         });

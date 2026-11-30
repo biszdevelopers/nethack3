@@ -42,6 +42,14 @@ describe("submission version file snapshots", () => {
         });
         expectStatus(upload, 201, "upload project file");
 
+        const reopen = await harness.authenticatedRequest(fixture.owner, {
+            method: "POST",
+            url: `/api/v1/administration/editions/${fixture.editionId}/submissions/${fixture.submissionId}/reopen`,
+            payload: { status: "draft" },
+            headers: { "x-nethack-organization-id": fixture.organizationId },
+        });
+        expectStatus(reopen, 204, "reopen submission");
+
         const version = await harness.authenticatedRequest(fixture.participant, {
             method: "POST",
             url: `/api/v1/submissions/${fixture.submissionId}/versions`,

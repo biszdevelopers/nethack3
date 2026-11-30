@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
     createEditionRequestSchema,
     updateEditionApprovalRequestSchema,
@@ -14,7 +14,10 @@ import type {
     DatabaseExecutor,
     DatabaseSession,
 } from "../../../infrastructure/database/client.js";
-import { CompetitionService } from "../application/competition-service.js";
+import {
+    CompetitionService,
+    type PublishReadinessCheck,
+} from "../application/competition-service.js";
 import {
     CompetitionRules,
     isThemePublished,
@@ -216,7 +219,10 @@ interface Harness {
     readonly audits: AuditEntry[];
 }
 
-function harness(repository: FakeRepository): Harness {
+function harness(
+    repository: FakeRepository,
+    publishReadiness: PublishReadinessCheck | null = null,
+): Harness {
     const audits: AuditEntry[] = [];
     const session: DatabaseSession = {
         db: {} as DatabaseExecutor,
@@ -253,6 +259,7 @@ function harness(repository: FakeRepository): Harness {
         audit,
         { now: () => NOW } as Clock,
         organizations,
+        publishReadiness,
     );
     return { service, repository, audits };
 }
@@ -305,6 +312,19 @@ describe("activation readiness", () => {
         });
         expect(CompetitionRules.activationBlockers(complete)).toEqual([]);
         expect(() => CompetitionRules.assertActivationReady(complete)).not.toThrow();
+    });
+
+    it("adds injected readiness blockers to the conflict", () => {
+        const complete = activationState({
+            isBlankStart: true,
+            themeName: "Beneath the surface",
+            startsAt: STARTS_AT,
+            endsAt: ENDS_AT,
+            boardApprovedAt: NOW,
+        });
+        expect(() => CompetitionRules.assertActivationReady(complete, ["judging rubric"])).toThrow(
+            /judging rubric/,
+        );
     });
 
     it("treats a blank theme as missing", () => {
@@ -395,7 +415,11 @@ describe("edition approval transitions", () => {
             action: "competition.edition.approved",
             entityType: "competition_edition",
             entityId: EDITION_ID,
-            metadata: { approved: true },
+            metadata: {
+                approved: true,
+                before: { approved: false },
+                after: { approved: true },
+            },
         });
     });
 
@@ -423,8 +447,42 @@ describe("edition approval transitions", () => {
         expect(revoked.boardApprovedByName).toBeNull();
         expect(audits[0]).toMatchObject({
             action: "competition.edition.approval_revoked",
-            metadata: { approved: false },
+            metadata: {
+                approved: false,
+                before: { approved: true },
+                after: { approved: false },
+            },
         });
+    });
+
+    it.each([
+        "published",
+        "registration_open",
+        "registration_closed",
+        "active",
+        "judging",
+        "voting",
+        "paused",
+        "completed",
+        "archived",
+    ] as const)("refuses revoking approval once the edition is %s", async (status) => {
+        const repository = new FakeRepository({
+            editions: [
+                editionRow({
+                    status,
+                    requiresBoardApproval: true,
+                    boardApprovedAt: NOW,
+                    boardApprovedByUserId: ACTOR_ID,
+                }),
+            ],
+        });
+        const { service, audits } = harness(repository);
+
+        await expect(
+            service.setBoardApproval(auth, ORGANIZATION_ID, EDITION_ID, { approved: false }, null),
+        ).rejects.toBeInstanceOf(ConflictError);
+        expect(repository.updates).toHaveLength(0);
+        expect(audits).toHaveLength(0);
     });
 
     it("rejects an unknown edition", async () => {
@@ -500,11 +558,76 @@ describe("publishing with readiness", () => {
                 }),
             ],
         });
-        const { service } = harness(repository);
+        const readiness = vi.fn(async () => []);
+        const { service } = harness(repository, readiness);
 
         const published = await service.publish(auth, ORGANIZATION_ID, EDITION_ID, null);
 
         expect(published.status).toBe("published");
+        expect(readiness).toHaveBeenCalledWith(expect.anything(), ORGANIZATION_ID, EDITION_ID);
+    });
+
+    it("blocks a blank shell without an active judging rubric", async () => {
+        const repository = new FakeRepository({
+            editions: [
+                editionRow({
+                    isBlankStart: true,
+                    requiresBoardApproval: true,
+                    themeName: "Beneath the surface",
+                    startsAt: STARTS_AT,
+                    endsAt: ENDS_AT,
+                    boardApprovedAt: NOW,
+                    boardApprovedByUserId: ACTOR_ID,
+                }),
+            ],
+        });
+        const { service } = harness(repository, async () => ["judging rubric"]);
+
+        await expect(service.publish(auth, ORGANIZATION_ID, EDITION_ID, null)).rejects.toThrow(
+            /judging rubric/,
+        );
+        expect(repository.updates).toHaveLength(0);
+    });
+
+    it("checks the rubric on the status update path too", async () => {
+        const repository = new FakeRepository({
+            editions: [
+                editionRow({
+                    isBlankStart: true,
+                    requiresBoardApproval: true,
+                    themeName: "Beneath the surface",
+                    startsAt: STARTS_AT,
+                    endsAt: ENDS_AT,
+                    boardApprovedAt: NOW,
+                    boardApprovedByUserId: ACTOR_ID,
+                }),
+            ],
+        });
+        const { service } = harness(repository, async () => ["judging rubric"]);
+
+        await expect(
+            service.update(
+                auth,
+                ORGANIZATION_ID,
+                EDITION_ID,
+                { status: "published", themeName: undefined, themeDescription: undefined },
+                null,
+            ),
+        ).rejects.toThrow(/judging rubric/);
+        expect(repository.updates).toHaveLength(0);
+    });
+
+    it("skips the rubric check for a copied edition", async () => {
+        const repository = new FakeRepository({
+            editions: [editionRow({ status: "draft" })],
+        });
+        const readiness = vi.fn(async () => ["judging rubric"]);
+        const { service } = harness(repository, readiness);
+
+        const published = await service.publish(auth, ORGANIZATION_ID, EDITION_ID, null);
+
+        expect(published.status).toBe("published");
+        expect(readiness).not.toHaveBeenCalled();
     });
 });
 

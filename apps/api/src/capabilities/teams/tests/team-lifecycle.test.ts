@@ -121,6 +121,7 @@ function serviceFor(options: {
         delete: vi.fn(async () => true),
         userByEmail: vi.fn(async () => null),
         findInvitationByTeamAndEmail: vi.fn(async () => null),
+        updateMemberRole: vi.fn(async () => true),
         insertInvitation: vi.fn(async () => ({
             id: "77777777-7777-4777-8777-777777777777",
             createdAt: now,
@@ -244,7 +245,13 @@ describe("TeamService status override", () => {
             expect.anything(),
             expect.objectContaining({
                 action: "team.status.overridden",
-                metadata: { from: "withdrawn", status: "ready", reason: "" },
+                metadata: {
+                    from: "withdrawn",
+                    status: "ready",
+                    reason: "",
+                    before: { status: "withdrawn" },
+                    after: { status: "ready" },
+                },
             }),
         );
     });
@@ -258,6 +265,28 @@ describe("TeamService status override", () => {
             service.overrideTeamStatus(actor, organizationId, teamId, "forming", ""),
         ).rejects.toBeInstanceOf(ConflictError);
         expect(repository.update).not.toHaveBeenCalled();
+    });
+});
+
+describe("TeamService captain transfer", () => {
+    it("refuses captain transfer while the team is locked after submission", async () => {
+        const { service, repository } = serviceFor({
+            team: teamRow({
+                lockedAt: new Date("2026-01-02T00:00:00.000Z"),
+            }),
+        });
+
+        await expect(
+            service.transferCaptain(
+                auth(),
+                organizationId,
+                teamId,
+                "99999999-9999-4999-8999-999999999999",
+                "participant",
+                null,
+            ),
+        ).rejects.toThrow(/locked/i);
+        expect(repository.updateMemberRole).not.toHaveBeenCalled();
     });
 });
 
@@ -281,7 +310,17 @@ describe("TeamService force delete", () => {
             expect.objectContaining({
                 actorUserId: userId,
                 action: "team.force_deleted",
-                metadata: { name: "Fixture Team", editionId, memberCount: 3 },
+                metadata: {
+                    name: "Fixture Team",
+                    editionId,
+                    memberCount: 3,
+                    before: {
+                        teamId,
+                        name: "Fixture Team",
+                        editionId,
+                        status: "forming",
+                    },
+                },
             }),
         );
     });

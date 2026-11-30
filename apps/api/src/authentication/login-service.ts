@@ -2,6 +2,7 @@ import { and, eq, isNull, gt } from "drizzle-orm";
 import { timingSafeEqual } from "node:crypto";
 import type { AppConfig } from "../core/configuration.js";
 import type { Clock } from "../core/clock.js";
+import { ConflictError } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import type { DatabaseConnection } from "../infrastructure/database/client.js";
 import { authTransactions } from "../infrastructure/database/schema/index.js";
@@ -59,7 +60,11 @@ export class LoginService {
         this.logger = logger.child({ component: "login" });
     }
 
-    async start(returnTo: string | null, metadata: RequestMetadata): Promise<LoginStartResult> {
+    async start(
+        returnTo: string | null,
+        metadata: RequestMetadata,
+        previousSessionToken: string | null,
+    ): Promise<LoginStartResult> {
         const safeReturnTo = normalizeReturnTo(returnTo, this.config.origins.workspace);
         const authorization = await this.authClient.createAuthorizationUrl();
         const encryptedVerifier = encryptSecret(
@@ -70,12 +75,20 @@ export class LoginService {
         if (primaryKey === undefined) {
             throw new Error("No session encryption key configured.");
         }
+        // Remember who started the flow so a callback delivered to a different
+        // browser session cannot be completed. A stale or revoked session is
+        // simply treated as a fresh login.
+        const preLogin =
+            previousSessionToken === null
+                ? null
+                : await this.sessions.resolve(previousSessionToken, metadata);
         await this.database.db.insert(authTransactions).values({
             stateHash: sha256Hex(authorization.state),
             nonce: authorization.nonce,
             codeVerifierEncrypted: encryptedVerifier.ciphertext,
             tokenKeyVersion: encryptedVerifier.keyVersion,
             returnTo: safeReturnTo,
+            preLoginUserId: preLogin?.user.id ?? null,
             ipHash: hashIp(metadata.ip, primaryKey),
             expiresAt: new Date(
                 this.clock.now().getTime() + this.config.loginTransactionTtlSeconds * 1000,
@@ -168,6 +181,11 @@ export class LoginService {
             return this.failure("account_disabled");
         }
 
+        if (consumed.preLoginUserId !== null) {
+            const preLoginUser = await this.users.getById(consumed.preLoginUserId);
+            assertLoginSessionBinding(consumed.preLoginUserId, preLoginUser !== null, user.id);
+        }
+
         // Session fixation defense: always mint a new session and discard any
         // session token presented by the browser before authentication.
         if (previousSessionToken !== null) {
@@ -214,6 +232,24 @@ function toWorkspaceUrl(path: string, workspaceOrigin: string): string {
 
 export function createStateToken(): string {
     return randomToken(32);
+}
+
+/**
+ * A login started while signed in must finish as the same local user. The
+ * stored user may have been deleted in the meantime; that is a fresh login,
+ * not a conflict.
+ */
+export function assertLoginSessionBinding(
+    preLoginUserId: string | null,
+    preLoginUserExists: boolean,
+    authenticatedUserId: string,
+): void {
+    if (preLoginUserId === null || !preLoginUserExists) {
+        return;
+    }
+    if (preLoginUserId !== authenticatedUserId) {
+        throw new ConflictError("This login flow belongs to a different session.");
+    }
 }
 
 function constantTimeEqual(left: string, right: string): boolean {

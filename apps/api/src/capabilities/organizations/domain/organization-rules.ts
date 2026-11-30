@@ -23,6 +23,16 @@ export class OrganizationRules {
         }
     }
 
+    /**
+     * Membership administration is owner-only. An organizer never changes a
+     * membership, including their own, and never grants or revokes the owner role.
+     */
+    static assertCanChangeRole(actorRole: OrganizationRole): void {
+        if (!OrganizationRules.isOwner(actorRole)) {
+            throw new ForbiddenError("Only an organization owner may change membership roles.");
+        }
+    }
+
     static assertRoleChangeIsSafe(
         currentRole: OrganizationRole,
         nextRole: OrganizationRole,

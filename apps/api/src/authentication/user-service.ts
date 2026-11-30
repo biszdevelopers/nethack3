@@ -23,17 +23,77 @@ export interface ProfileUpdate {
     readonly locale?: string;
 }
 
+export interface AdministratorGrantStore {
+    hasAny(session: DatabaseSession): Promise<boolean>;
+    grant(session: DatabaseSession, userId: string, grantedAt: Date): Promise<void>;
+}
+
+export class PostgresAdministratorGrantStore implements AdministratorGrantStore {
+    async hasAny(session: DatabaseSession): Promise<boolean> {
+        const rows = await session.db
+            .select({ userId: globalAdministrators.userId })
+            .from(globalAdministrators)
+            .limit(1);
+        return rows.length > 0;
+    }
+
+    async grant(session: DatabaseSession, userId: string, grantedAt: Date): Promise<void> {
+        await session.db
+            .insert(globalAdministrators)
+            .values({
+                userId,
+                grantedByUserId: null,
+                reason: "initial administrator",
+                grantedAt,
+            })
+            .onConflictDoNothing();
+    }
+}
+
+/**
+ * Bootstraps the allowlisted initial administrator only while the platform has
+ * no global administrator at all. Checking for any grant instead of "is this
+ * user an administrator" keeps a deliberate revocation in place on next login.
+ * Concurrent first logins may both insert; the primary key conflict is ignored.
+ */
+export async function applyInitialAdministratorGrant(
+    administrators: AdministratorGrantStore,
+    allowlist: readonly string[],
+    session: DatabaseSession,
+    user: Pick<UserRow, "id" | "email">,
+    grantedAt: Date,
+): Promise<void> {
+    if (user.email === null) {
+        return;
+    }
+    if (!allowlist.includes(user.email.toLowerCase())) {
+        return;
+    }
+    if (await administrators.hasAny(session)) {
+        return;
+    }
+    await administrators.grant(session, user.id, grantedAt);
+}
+
 export class UserService {
     private readonly config: AppConfig;
     private readonly database: DatabaseConnection;
     private readonly clock: Clock;
     private readonly logger: Logger;
+    private readonly administrators: AdministratorGrantStore;
 
-    constructor(config: AppConfig, database: DatabaseConnection, clock: Clock, logger: Logger) {
+    constructor(
+        config: AppConfig,
+        database: DatabaseConnection,
+        clock: Clock,
+        logger: Logger,
+        administrators: AdministratorGrantStore = new PostgresAdministratorGrantStore(),
+    ) {
         this.config = config;
         this.database = database;
         this.clock = clock;
         this.logger = logger.child({ component: "users" });
+        this.administrators = administrators;
     }
 
     async findOrCreateFromIdentity(claims: IdTokenClaims, issuer: string): Promise<UserRow> {
@@ -133,21 +193,13 @@ export class UserService {
         session: DatabaseSession,
         user: UserRow,
     ): Promise<void> {
-        if (user.email === null) {
-            return;
-        }
-        if (!this.config.initialAdminEmails.includes(user.email.toLowerCase())) {
-            return;
-        }
-        await session.db
-            .insert(globalAdministrators)
-            .values({
-                userId: user.id,
-                grantedByUserId: null,
-                reason: "initial administrator",
-                grantedAt: this.clock.now(),
-            })
-            .onConflictDoNothing();
+        await applyInitialAdministratorGrant(
+            this.administrators,
+            this.config.initialAdminEmails,
+            session,
+            user,
+            this.clock.now(),
+        );
     }
 
     async getById(userId: string): Promise<UserRow | null> {

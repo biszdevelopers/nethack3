@@ -102,7 +102,7 @@ export function RubricScoringForm({
             <div className="flex flex-col gap-1.5">
                 <Label htmlFor={commentId}>Overall comment</Label>
                 <p id={commentHintId} className="text-xs text-ink-muted">
-                    Needs at least 20 characters. Do not include your name or email address.
+                    Needs at least 10 characters. Do not include your name or email address.
                 </p>
                 <Textarea
                     id={commentId}

@@ -194,6 +194,14 @@ describe("TeamRules role conflict", () => {
         }
     });
 
+    it("requires an active participant membership to accept an invitation", () => {
+        expect(() => TeamRules.assertActiveParticipantRole("participant")).not.toThrow();
+        expect(() => TeamRules.assertActiveParticipantRole(null)).toThrow(ForbiddenError);
+        for (const role of ["judge", "organizer", "owner"] as const) {
+            expect(() => TeamRules.assertActiveParticipantRole(role)).toThrow(ConflictError);
+        }
+    });
+
     it("still lets organizers administer a team", () => {
         expect(() =>
             TeamRules.assertCaptainOrOrganizer("captain", "organizer", true),

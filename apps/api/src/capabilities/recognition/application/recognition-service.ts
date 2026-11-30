@@ -140,7 +140,16 @@ export class RecognitionService {
                         action: "recognition.award.created",
                         entityType: "award",
                         entityId: created.id,
-                        metadata: { editionId, namespace: created.namespace },
+                        metadata: {
+                            editionId,
+                            namespace: created.namespace,
+                            after: {
+                                awardId: created.id,
+                                editionId,
+                                namespace: created.namespace,
+                                name: created.name,
+                            },
+                        },
                         ip,
                     });
                     return created;
@@ -197,7 +206,20 @@ export class RecognitionService {
                     action: "recognition.award.updated",
                     entityType: "award",
                     entityId: awardId,
-                    metadata: { editionId, namespace: updated.namespace },
+                    metadata: {
+                        editionId,
+                        namespace: updated.namespace,
+                        before: {
+                            awardId,
+                            namespace: existing.namespace,
+                            name: existing.name,
+                        },
+                        after: {
+                            awardId,
+                            namespace: updated.namespace,
+                            name: updated.name,
+                        },
+                    },
                     ip,
                 });
                 return updated;
@@ -255,7 +277,16 @@ export class RecognitionService {
                     action: "recognition.award.deleted",
                     entityType: "award",
                     entityId: awardId,
-                    metadata: { editionId, namespace: deleted.namespace },
+                    metadata: {
+                        editionId,
+                        namespace: deleted.namespace,
+                        before: {
+                            awardId,
+                            editionId,
+                            namespace: deleted.namespace,
+                            name: deleted.name,
+                        },
+                    },
                     ip,
                 });
             },
@@ -303,7 +334,19 @@ export class RecognitionService {
                         action: "recognition.award.assigned",
                         entityType: "team_award",
                         entityId: created.id,
-                        metadata: { editionId, teamId, awardId },
+                        metadata: {
+                            editionId,
+                            teamId,
+                            awardId,
+                            after: {
+                                teamAwardId: created.id,
+                                editionId,
+                                teamId,
+                                awardId,
+                                namespace: award.namespace,
+                                name: award.name,
+                            },
+                        },
                         ip,
                     });
                     return created;
@@ -346,7 +389,17 @@ export class RecognitionService {
                     action: "recognition.award.unassigned",
                     entityType: "team_award",
                     entityId: deleted.id,
-                    metadata: { editionId, teamId, awardId },
+                    metadata: {
+                        editionId,
+                        teamId,
+                        awardId,
+                        before: {
+                            teamAwardId: deleted.id,
+                            editionId,
+                            teamId,
+                            awardId,
+                        },
+                    },
                     ip,
                 });
             },
@@ -685,17 +738,17 @@ export class RecognitionService {
         }
         const results = parseSnapshot(row.snapshot);
         const team = await this.teams.getTeam(row.organizationId, teamId);
-        const view =
-            team === null
-                ? null
-                : findCertificateResult(results, teamId, isActiveTeamStatus(team.status));
+        if (team === null) {
+            throw new NotFoundError("The certificate was not found.");
+        }
+        const view = findCertificateResult(results, teamId, isActiveTeamStatus(team.status));
         if (view === null) {
             throw new NotFoundError("The certificate was not found.");
         }
         // A rank-only certificate would disclose standings the organizers hid.
         const rank = results.showRanking ? view.rank : null;
         return {
-            team: { id: view.teamId, name: view.teamName },
+            team: { id: view.teamId, name: view.teamName, status: team.status },
             project: view.project,
             edition: {
                 id: results.edition.id,

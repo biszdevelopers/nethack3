@@ -41,6 +41,30 @@ describe("AdministrationRules submission guards", () => {
     });
 });
 
+describe("AdministrationRules team deletion guards", () => {
+    it.each([
+        "draft",
+        "published",
+        "registration_open",
+        "registration_closed",
+        "active",
+        "judging",
+        "voting",
+        "paused",
+    ] as const)("allows force deletion while the edition is %s", (status) => {
+        expect(() => AdministrationRules.assertTeamDeletionAllowed(status)).not.toThrow();
+    });
+
+    it.each(["completed", "archived"] as const)(
+        "refuses force deletion after results freeze the edition (%s)",
+        (status) => {
+            expect(() => AdministrationRules.assertTeamDeletionAllowed(status)).toThrow(
+                ConflictError,
+            );
+        },
+    );
+});
+
 describe("AdministrationRules edition deletion guards", () => {
     const empty = {
         status: "draft",

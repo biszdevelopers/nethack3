@@ -1,5 +1,6 @@
 import type { CompetitionEditionStatus } from "@nethack/contracts";
 import { ConflictError, ForbiddenError } from "../../../core/errors.js";
+import { isEditionResultsFrozen } from "../../competitions/contracts.js";
 
 export interface UserDeletionBlockers {
     readonly captainedTeams: number;
@@ -99,6 +100,15 @@ export class AdministrationRules {
         if (resultsPublished) {
             throw new ConflictError(
                 "Results are published; unpublish the results before reopening a submission.",
+            );
+        }
+    }
+
+    /** Results publication freezes the edition and its teams. */
+    static assertTeamDeletionAllowed(status: CompetitionEditionStatus): void {
+        if (isEditionResultsFrozen(status)) {
+            throw new ConflictError(
+                "Teams cannot be force-deleted after results are published or the edition is archived.",
             );
         }
     }

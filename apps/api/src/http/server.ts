@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
@@ -39,6 +39,11 @@ export interface ServerServices {
     readonly auth: AuthenticationServices;
 }
 
+// Fastify 5.12 types omit the numeric trustProxy form even though proxy-addr
+// supports it. Trust exactly one hop: index 0 is the socket-facing proxy, so a
+// client-supplied X-Forwarded-For entry further left is never trusted.
+const TRUST_ONE_PROXY = (_address: string, hop: number): boolean => hop === 0;
+
 export function createBaseServer(config: AppConfig): BaseServer {
     const app = Fastify({
         logger: {
@@ -57,7 +62,7 @@ export function createBaseServer(config: AppConfig): BaseServer {
                 censor: "[redacted]",
             },
         },
-        trustProxy: config.trustProxy,
+        trustProxy: config.trustProxy ? TRUST_ONE_PROXY : false,
         bodyLimit: config.maxRequestBytes,
         genReqId: () => randomUUID(),
         disableRequestLogging: false,
@@ -141,17 +146,11 @@ export async function configureServer(
         max: config.rateLimit.max,
         timeWindow: config.rateLimit.windowMs,
         hook: "onRequest",
-        keyGenerator: (request) => {
-            const authorization = request.headers.authorization;
-            if (typeof authorization === "string" && authorization.startsWith("Bearer ")) {
-                return `bearer:${createHash("sha256").update(authorization).digest("hex")}`;
-            }
-            const sessionCookie = request.cookies[config.session.cookieName];
-            if (typeof sessionCookie === "string" && sessionCookie.length > 0) {
-                return `session:${createHash("sha256").update(sessionCookie).digest("hex")}`;
-            }
-            return `ip:${request.ip}`;
-        },
+        // Authorization and cookie values are attacker-controlled, so keying on
+        // them lets a caller rotate the header to get a fresh quota. Key on the
+        // resolved peer address instead; proxy hops are only trusted when the
+        // deployment explicitly opts in.
+        keyGenerator: (request) => request.ip,
         allowList: [],
         errorResponseBuilder: (request, context) => ({
             statusCode: 429,

@@ -125,7 +125,7 @@ export interface JudgingContracts {
 const NOTIFICATION_DELIVERY_JOB = "notifications.deliver";
 
 const FALLBACK_ASSIGNMENT_NOTE =
-    "Automatic queue entry: no judge assignments were configured for this edition.";
+    "Automatic queue entry: no judge assignments were configured for this judge in this edition.";
 
 export class JudgingService {
     private readonly database: DatabaseConnection;
@@ -277,6 +277,14 @@ export class JudgingService {
                         divisionId: rubric.divisionId,
                         version: rubric.version,
                         criteriaCount: inserted.length,
+                        after: {
+                            rubricId: rubric.id,
+                            name: rubric.name,
+                            editionId,
+                            divisionId: rubric.divisionId,
+                            version: rubric.version,
+                            active: rubric.active,
+                        },
                     },
                     ip,
                 });
@@ -435,6 +443,18 @@ export class JudgingService {
                         editionId,
                         previousRubricId: existing.rubric.id,
                         version: rubric.version,
+                        before: {
+                            rubricId: existing.rubric.id,
+                            name: existing.rubric.name,
+                            version: existing.rubric.version,
+                            active: existing.rubric.active,
+                        },
+                        after: {
+                            rubricId: rubric.id,
+                            name: rubric.name,
+                            version: rubric.version,
+                            active: rubric.active,
+                        },
                     },
                     ip,
                 });
@@ -495,7 +515,12 @@ export class JudgingService {
                     action: "judging.rubric.published",
                     entityType: "judging_rubric",
                     entityId: rubricId,
-                    metadata: { editionId, version: existing.rubric.version },
+                    metadata: {
+                        editionId,
+                        version: existing.rubric.version,
+                        before: { rubricId, active: existing.rubric.active },
+                        after: { rubricId, active: true },
+                    },
                     ip,
                 });
                 return { rubric, criteria: existing.criteria };
@@ -545,7 +570,12 @@ export class JudgingService {
                     action: "judging.rubric.archived",
                     entityType: "judging_rubric",
                     entityId: rubricId,
-                    metadata: { editionId, version: existing.rubric.version },
+                    metadata: {
+                        editionId,
+                        version: existing.rubric.version,
+                        before: { rubricId, active: existing.rubric.active },
+                        after: { rubricId, active: false },
+                    },
                     ip,
                 });
                 return { rubric, criteria: existing.criteria };
@@ -589,7 +619,10 @@ export class JudgingService {
                         action: "judging.rubric_template.created",
                         entityType: "judging_rubric_template",
                         entityId: template.id,
-                        metadata: { name: template.name },
+                        metadata: {
+                            name: template.name,
+                            after: { templateId: template.id, name: template.name },
+                        },
                         ip,
                     });
                     return toRubricTemplate(template);
@@ -616,6 +649,14 @@ export class JudgingService {
             return await this.database.transaction(
                 { organizationId, userId: auth.user.id },
                 async (session) => {
+                    const existing = await this.repository.findRubricTemplate(
+                        session.db,
+                        organizationId,
+                        templateId,
+                    );
+                    if (existing === null) {
+                        throw new NotFoundError("The rubric template was not found.");
+                    }
                     const template = await this.repository.updateRubricTemplate(
                         session,
                         organizationId,
@@ -636,7 +677,11 @@ export class JudgingService {
                         action: "judging.rubric_template.updated",
                         entityType: "judging_rubric_template",
                         entityId: template.id,
-                        metadata: { name: template.name },
+                        metadata: {
+                            name: template.name,
+                            before: { templateId, name: existing.name },
+                            after: { templateId, name: template.name },
+                        },
                         ip,
                     });
                     return toRubricTemplate(template);
@@ -675,7 +720,10 @@ export class JudgingService {
                     action: "judging.rubric_template.deleted",
                     entityType: "judging_rubric_template",
                     entityId: templateId,
-                    metadata: { name: template.name },
+                    metadata: {
+                        name: template.name,
+                        before: { templateId, name: template.name },
+                    },
                     ip,
                 });
             },
@@ -788,6 +836,11 @@ export class JudgingService {
         const row = await this.database.transaction(
             { organizationId, userId: auth.user.id },
             async (session) => {
+                const previous = await this.repository.findScoreCurve(
+                    session.db,
+                    organizationId,
+                    editionId,
+                );
                 const saved = await this.repository.upsertScoreCurve(session, {
                     organizationId,
                     editionId,
@@ -800,7 +853,17 @@ export class JudgingService {
                     action: "judging.score_curve.updated",
                     entityType: "judging_score_curve",
                     entityId: saved.id,
-                    metadata: { editionId, points: curve.points },
+                    metadata: {
+                        editionId,
+                        points: curve.points,
+                        before: {
+                            points:
+                                previous === null
+                                    ? [...DEFAULT_SCORE_CURVE_POINTS]
+                                    : [...previous.points],
+                        },
+                        after: { points: curve.points },
+                    },
                     ip,
                 });
                 return saved;
@@ -859,19 +922,16 @@ export class JudgingService {
             if (submission === undefined) {
                 throw new InternalError("A judging assignment references a missing submission.");
             }
+            const team = submission.teamId === null ? undefined : teamsById.get(submission.teamId);
             return {
                 ...row,
                 projectId: submission.projectId,
                 projectTitle: submission.title,
                 teamId: submission.teamId,
-                teamName:
-                    submission.teamId === null
-                        ? null
-                        : (teamsById.get(submission.teamId)?.name ?? null),
-                teamStatus:
-                    submission.teamId === null
-                        ? null
-                        : (teamsById.get(submission.teamId)?.status ?? null),
+                teamName: team?.name ?? null,
+                teamStatus: team?.status ?? null,
+                divisionId: team?.divisionId ?? null,
+                submissionSubmittedAt: submission.submittedAt,
             };
         });
         return aggregateJudgingResults(
@@ -1045,6 +1105,7 @@ export class JudgingService {
     ): Promise<BulkAssignmentResult> {
         this.assertOrganizer(auth, organizationId);
         const edition = await this.requireEdition(organizationId, editionId);
+        JudgingRules.assertEditionWritable(edition.status);
         const organization = await this.requireOrganization(organizationId);
         const lookup = await this.database.transaction({ organizationId }, async (session) => ({
             rubric: await this.repository.findRubric(session.db, organizationId, input.rubricId),
@@ -1293,7 +1354,7 @@ export class JudgingService {
         ip: string | null,
     ): Promise<JudgingSettings> {
         this.assertOrganizer(auth, organizationId);
-        await this.requireEdition(organizationId, editionId);
+        await this.requireWritableEdition(organizationId, editionId);
         const now = this.clock.now();
         const row = await this.database.transaction(
             { organizationId, userId: auth.user.id },
@@ -2135,6 +2196,13 @@ export class JudgingService {
         ip: string | null,
     ): Promise<void> {
         this.assertOrganizer(auth, organizationId);
+        const preview = await this.database.transaction({ organizationId }, async (session) =>
+            this.repository.findAssignment(session.db, organizationId, assignmentId),
+        );
+        if (preview === null) {
+            throw new NotFoundError("The judging assignment was not found.");
+        }
+        await this.requireWritableEdition(organizationId, preview.editionId);
         const now = this.clock.now();
         await this.database.transaction(
             { organizationId, userId: auth.user.id },
@@ -2182,6 +2250,17 @@ export class JudgingService {
                             evaluation.weightedScore === null
                                 ? null
                                 : Number(evaluation.weightedScore),
+                        before: {
+                            evaluationId: evaluation.id,
+                            assignmentId,
+                            submissionId: assignment.submissionId,
+                            judgeUserId: assignment.judgeUserId,
+                            status: evaluation.status,
+                            weightedScore:
+                                evaluation.weightedScore === null
+                                    ? null
+                                    : Number(evaluation.weightedScore),
+                        },
                     },
                     ip,
                 });
@@ -2196,6 +2275,13 @@ export class JudgingService {
         ip: string | null,
     ): Promise<void> {
         this.assertOrganizer(auth, organizationId);
+        const preview = await this.database.transaction({ organizationId }, async (session) =>
+            this.repository.findAssignment(session.db, organizationId, assignmentId),
+        );
+        if (preview === null) {
+            throw new NotFoundError("The judging assignment was not found.");
+        }
+        await this.requireWritableEdition(organizationId, preview.editionId);
         const now = this.clock.now();
         await this.database.transaction(
             { organizationId, userId: auth.user.id },
@@ -2229,6 +2315,13 @@ export class JudgingService {
                     metadata: {
                         submissionId: assignment.submissionId,
                         judgeUserId: assignment.judgeUserId,
+                        before: {
+                            assignmentId,
+                            status: assignment.status,
+                            submissionId: assignment.submissionId,
+                            judgeUserId: assignment.judgeUserId,
+                        },
+                        after: { assignmentId, status: "revoked" },
                     },
                     ip,
                 });
@@ -2518,9 +2611,10 @@ export class JudgingService {
     }
 
     /**
-     * A judge sees the full submitted queue when the edition has no organizer
-     * assignments. Rows created here have no assigning organizer, so every
-     * judge still falls back until an organizer configures an assignment.
+     * A judge sees the full submitted queue when they hold no organizer-created
+     * assignments in the edition. Rows created here have no assigning
+     * organizer, so they stay distinguishable from organizer scope. Former team
+     * projects and recused submissions are never queued.
      */
     private async ensureFallbackAssignments(
         organizationId: string,
@@ -2528,6 +2622,8 @@ export class JudgingService {
     ): Promise<ReadonlySet<string>> {
         const fallbackEditions = new Set<string>();
         const editions = await this.contracts.competitions.listEditions(organizationId);
+        const history = await this.contracts.teams.listUserTeamHistory(organizationId, judgeUserId);
+        const formerTeamIds = new Set(history.map((entry) => entry.teamId));
         for (const edition of editions) {
             if (edition.status === "paused" || isEditionResultsFrozen(edition.status)) {
                 continue;
@@ -2535,10 +2631,11 @@ export class JudgingService {
             const configured = await this.database.transaction(
                 { organizationId },
                 async (session) =>
-                    this.repository.countConfiguredAssignmentsForEdition(
+                    this.repository.countConfiguredAssignmentsForJudge(
                         session.db,
                         organizationId,
                         edition.id,
+                        judgeUserId,
                     ),
             );
             if (configured > 0) {
@@ -2551,7 +2648,8 @@ export class JudgingService {
             );
             const eligible = submissions.filter(
                 (submission) =>
-                    submission.status === "submitted" || submission.status === "accepted",
+                    (submission.status === "submitted" || submission.status === "accepted") &&
+                    (submission.teamId === null || !formerTeamIds.has(submission.teamId)),
             );
             if (eligible.length === 0) {
                 continue;

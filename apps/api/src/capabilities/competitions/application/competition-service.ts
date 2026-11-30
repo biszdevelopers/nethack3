@@ -33,11 +33,13 @@ import type { OutboxPublisher } from "../../../core/outbox.js";
 import type { AuditLogger } from "../../../infrastructure/audit/audit-logger.js";
 import type {
     DatabaseConnection,
+    DatabaseExecutor,
     DatabaseSession,
 } from "../../../infrastructure/database/client.js";
 import type { OrganizationSummary, OrganizationsContract } from "../../organizations/contracts.js";
 import {
     CompetitionRules,
+    isProjectShowcasePublished,
     isThemePublished,
     type EditionSchedule,
 } from "../domain/competition-rules.js";
@@ -50,10 +52,22 @@ import type {
     MilestoneRow,
     OrganizerEditionRow,
     PublicEditionRow,
+    PublicProjectRow,
     SeriesRow,
 } from "../infrastructure/competition-repository.js";
 
 const PUBLIC_EDITION_LIMIT = 100;
+
+/**
+ * Readiness that only the composition root can answer, such as whether a
+ * blank-start edition has an active judging rubric. It runs inside the publish
+ * transaction so the read shares the tenant context.
+ */
+export type PublishReadinessCheck = (
+    db: DatabaseExecutor,
+    organizationId: string,
+    editionId: string,
+) => Promise<readonly string[]>;
 
 type MutableEditionUpdate = { -readonly [K in keyof EditionUpdateValues]: EditionUpdateValues[K] };
 
@@ -76,6 +90,7 @@ export class CompetitionService {
     private readonly audit: AuditLogger;
     private readonly clock: Clock;
     private readonly organizations: OrganizationsContract;
+    private readonly publishReadiness: PublishReadinessCheck | null;
 
     constructor(
         database: DatabaseConnection,
@@ -84,6 +99,7 @@ export class CompetitionService {
         audit: AuditLogger,
         clock: Clock,
         organizations: OrganizationsContract,
+        publishReadiness: PublishReadinessCheck | null = null,
     ) {
         this.database = database;
         this.repository = repository;
@@ -91,6 +107,7 @@ export class CompetitionService {
         this.audit = audit;
         this.clock = clock;
         this.organizations = organizations;
+        this.publishReadiness = publishReadiness;
     }
 
     async listSeries(organizationId: string): Promise<readonly CompetitionSeries[]> {
@@ -145,6 +162,14 @@ export class CompetitionService {
         const row = await this.database.transaction(
             { organizationId, userId: auth.user.id },
             async (session) => {
+                const existing = await this.repository.findSeriesById(
+                    session.db,
+                    organizationId,
+                    seriesId,
+                );
+                if (existing === null) {
+                    throw new NotFoundError("The competition series was not found.");
+                }
                 const updated = await this.repository.updateSeries(
                     session,
                     organizationId,
@@ -166,7 +191,11 @@ export class CompetitionService {
                     action: "competition.series.updated",
                     entityType: "competition_series",
                     entityId: seriesId,
-                    metadata: { fields: Object.keys(input) },
+                    metadata: {
+                        fields: Object.keys(input),
+                        before: { name: existing.name },
+                        after: { name: updated.name },
+                    },
                     ip,
                 });
                 return updated;
@@ -515,22 +544,32 @@ export class CompetitionService {
                 if (input.status !== undefined) {
                     CompetitionRules.assertTransition(current.status, input.status);
                     if (input.status === "published") {
-                        CompetitionRules.assertActivationReady({
-                            isBlankStart: current.isBlankStart,
-                            requiresBoardApproval:
-                                input.requiresBoardApproval ?? current.requiresBoardApproval,
-                            themeName:
-                                input.themeName === undefined ? current.themeName : input.themeName,
-                            startsAt:
-                                input.startsAt === undefined
-                                    ? current.startsAt
-                                    : parseNullable(input.startsAt),
-                            endsAt:
-                                input.endsAt === undefined
-                                    ? current.endsAt
-                                    : parseNullable(input.endsAt),
-                            boardApprovedAt: current.boardApprovedAt,
-                        });
+                        CompetitionRules.assertActivationReady(
+                            {
+                                isBlankStart: current.isBlankStart,
+                                requiresBoardApproval:
+                                    input.requiresBoardApproval ?? current.requiresBoardApproval,
+                                themeName:
+                                    input.themeName === undefined
+                                        ? current.themeName
+                                        : input.themeName,
+                                startsAt:
+                                    input.startsAt === undefined
+                                        ? current.startsAt
+                                        : parseNullable(input.startsAt),
+                                endsAt:
+                                    input.endsAt === undefined
+                                        ? current.endsAt
+                                        : parseNullable(input.endsAt),
+                                boardApprovedAt: current.boardApprovedAt,
+                            },
+                            await this.readinessBlockers(
+                                session.db,
+                                organizationId,
+                                editionId,
+                                current.isBlankStart,
+                            ),
+                        );
                         values.publishedAt = now;
                     }
                     values.status = input.status;
@@ -551,7 +590,11 @@ export class CompetitionService {
                     action: "competition.edition.updated",
                     entityType: "competition_edition",
                     entityId: editionId,
-                    metadata: { fields: Object.keys(input) },
+                    metadata: {
+                        fields: Object.keys(input),
+                        before: editionAuditSnapshot(current),
+                        after: editionAuditSnapshot(row),
+                    },
                     ip,
                 });
                 if (input.status === "published") {
@@ -628,6 +671,9 @@ export class CompetitionService {
                 if (current === null) {
                     throw new NotFoundError("The competition edition was not found.");
                 }
+                if (!input.approved) {
+                    CompetitionRules.assertBoardApprovalRevocable(current.status);
+                }
                 await this.repository.updateEdition(session, organizationId, editionId, {
                     boardApprovedAt: input.approved ? now : null,
                     boardApprovedByUserId: input.approved ? auth.user.id : null,
@@ -641,7 +687,11 @@ export class CompetitionService {
                         : "competition.edition.approval_revoked",
                     entityType: "competition_edition",
                     entityId: editionId,
-                    metadata: { approved: input.approved },
+                    metadata: {
+                        approved: input.approved,
+                        before: { approved: current.boardApprovedAt !== null },
+                        after: { approved: input.approved },
+                    },
                     ip,
                 });
                 const row = await this.repository.findEdition(
@@ -677,7 +727,15 @@ export class CompetitionService {
                     throw new NotFoundError("The competition edition was not found.");
                 }
                 CompetitionRules.assertPublishable(current.status);
-                CompetitionRules.assertActivationReady(current);
+                CompetitionRules.assertActivationReady(
+                    current,
+                    await this.readinessBlockers(
+                        session.db,
+                        organizationId,
+                        editionId,
+                        current.isBlankStart,
+                    ),
+                );
                 const row = await this.repository.updateEdition(
                     session,
                     organizationId,
@@ -762,6 +820,14 @@ export class CompetitionService {
                         action: input.action,
                         previousStatus: current.status,
                         nextStatus: transition.status,
+                        before: {
+                            status: current.status,
+                            statusBeforePause: current.statusBeforePause,
+                        },
+                        after: {
+                            status: transition.status,
+                            statusBeforePause: transition.statusBeforePause,
+                        },
                     },
                     ip,
                 });
@@ -1124,7 +1190,7 @@ export class CompetitionService {
         );
         const counts = await this.repository.countPublishedProjectsByEdition(
             this.database.db,
-            rows.map((row) => row.id),
+            rows.filter((row) => isProjectShowcasePublished(row.status)).map((row) => row.id),
         );
         return rows.flatMap((row) => {
             const organization = organizations.get(row.organizationId);
@@ -1140,11 +1206,16 @@ export class CompetitionService {
             throw new NotFoundError("The competition was not found.");
         }
         const organization = await this.requireOrganization(row.organizationId);
+        const projectsPublished = isProjectShowcasePublished(row.status);
         const [divisionRows, milestoneRows, projectRows, counts] = await Promise.all([
             this.repository.listDivisions(this.database.db, row.organizationId, row.id),
             this.repository.listMilestones(this.database.db, row.organizationId, row.id),
-            this.repository.listPublicProjects(this.database.db, row.id),
-            this.repository.countPublishedProjectsByEdition(this.database.db, [row.id]),
+            projectsPublished
+                ? this.repository.listPublicProjects(this.database.db, row.id)
+                : Promise.resolve<readonly PublicProjectRow[]>([]),
+            projectsPublished
+                ? this.repository.countPublishedProjectsByEdition(this.database.db, [row.id])
+                : Promise.resolve(new Map<string, number>()),
         ]);
         return {
             ...toPublicCompetition(row, organization, counts.get(row.id) ?? 0),
@@ -1191,7 +1262,7 @@ export class CompetitionService {
         });
         const counts = await this.repository.countPublishedProjectsByEdition(
             this.database.db,
-            rows.map((row) => row.id),
+            rows.filter((row) => isProjectShowcasePublished(row.status)).map((row) => row.id),
         );
         return {
             id: summary.id,
@@ -1252,6 +1323,23 @@ export class CompetitionService {
         };
     }
 
+    /**
+     * Blank-start editions must prove every activation prerequisite, including
+     * the judging rubric owned by another capability. The composition root
+     * injects that check so competitions never imports judging.
+     */
+    private async readinessBlockers(
+        db: DatabaseExecutor,
+        organizationId: string,
+        editionId: string,
+        isBlankStart: boolean,
+    ): Promise<readonly string[]> {
+        if (!isBlankStart || this.publishReadiness === null) {
+            return [];
+        }
+        return this.publishReadiness(db, organizationId, editionId);
+    }
+
     private async publishEvent(
         session: DatabaseSession,
         organizationId: string,
@@ -1301,6 +1389,19 @@ export class CompetitionService {
     private rethrowUnique(error: unknown, message: string): unknown {
         return isUniqueViolation(error) ? new ConflictError(message) : error;
     }
+}
+
+function editionAuditSnapshot(row: EditionRow): Record<string, unknown> {
+    return {
+        name: row.name,
+        showScores: row.showScores,
+        showRanking: row.showRanking,
+        requiresBoardApproval: row.requiresBoardApproval,
+        teamMinSize: row.teamMinSize,
+        teamMaxSize: row.teamMaxSize,
+        maxParticipants: row.maxParticipants,
+        status: row.status,
+    };
 }
 
 function toSeries(row: SeriesRow): CompetitionSeries {
@@ -1421,7 +1522,7 @@ function toPublicCompetition(
         resultsOpenAt: nullableIso(row.resultsOpenAt),
         teamMinSize: row.teamMinSize,
         teamMaxSize: row.teamMaxSize,
-        publishedProjectCount,
+        publishedProjectCount: isProjectShowcasePublished(row.status) ? publishedProjectCount : 0,
     };
 }
 

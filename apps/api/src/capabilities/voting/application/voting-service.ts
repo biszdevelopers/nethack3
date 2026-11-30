@@ -30,6 +30,7 @@ import type { ParticipantsContract } from "../../participants/contracts.js";
 import type { ProjectsContract } from "../../projects/contracts.js";
 import type { SubmissionSummary, SubmissionsContract } from "../../submissions/contracts.js";
 import type { TeamsContract } from "../../teams/contracts.js";
+import type { VotingAdministrationActor } from "../contracts.js";
 import {
     assertParticipantBallotEligible,
     assertSelectionsEligible,
@@ -528,24 +529,31 @@ export class VotingService {
         return closed.length;
     }
 
-    async removeSubmissionVotes(organizationId: string, submissionId: string): Promise<number> {
-        return this.database.transaction({ organizationId }, async (session) => {
-            const removed = await this.repository.deleteVotesForSubmission(
-                session,
-                organizationId,
-                submissionId,
-            );
-            await this.audit.record(session, {
-                organizationId,
-                actorUserId: null,
-                action: "voting.votes.cleared",
-                entityType: "submission",
-                entityId: submissionId,
-                metadata: { submissionId, removedVotes: removed },
-                ip: null,
-            });
-            return removed;
-        });
+    async removeSubmissionVotes(
+        actor: VotingAdministrationActor,
+        organizationId: string,
+        submissionId: string,
+    ): Promise<number> {
+        return this.database.transaction(
+            { organizationId, userId: actor.userId },
+            async (session) => {
+                const removed = await this.repository.deleteVotesForSubmission(
+                    session,
+                    organizationId,
+                    submissionId,
+                );
+                await this.audit.record(session, {
+                    organizationId,
+                    actorUserId: actor.userId,
+                    action: "voting.votes.cleared",
+                    entityType: "submission",
+                    entityId: submissionId,
+                    metadata: { submissionId, removedVotes: removed },
+                    ip: actor.ip,
+                });
+                return removed;
+            },
+        );
     }
 
     async ballot(

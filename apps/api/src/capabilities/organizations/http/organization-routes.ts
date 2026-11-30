@@ -300,6 +300,7 @@ export async function registerOrganizationRoutes(
                 action: request.query.action ?? null,
                 entityType: request.query.entityType ?? null,
                 actorUserId: request.query.actorUserId ?? null,
+                editionId: request.query.editionId ?? null,
             });
             return responsePage(rows, limit, (row) => ({
                 createdAt: new Date(row.createdAt),

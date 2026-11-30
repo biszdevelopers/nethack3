@@ -77,7 +77,7 @@ export const ballots = pgTable(
         createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     },
     (table) => [
-        check("ballots_reasoning_length_check", sql`length(${table.reasoning}) <= 2000`),
+        check("ballots_reasoning_length_check", sql`length(${table.reasoning}) <= 10000`),
         uniqueIndex("ballots_round_user_unique").on(table.roundId, table.userId),
         unique("ballots_id_org_unique").on(table.id, table.organizationId),
         index("ballots_org_round_idx").on(table.organizationId, table.roundId),

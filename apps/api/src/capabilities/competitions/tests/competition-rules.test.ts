@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { CompetitionEditionStatus } from "@nethack/contracts";
 import { ConflictError, ValidationError } from "../../../core/errors.js";
-import { CompetitionRules, type EditionSchedule } from "../domain/competition-rules.js";
+import {
+    CompetitionRules,
+    isProjectShowcasePublished,
+    type EditionSchedule,
+} from "../domain/competition-rules.js";
 
 const ALLOWED: readonly [CompetitionEditionStatus, CompetitionEditionStatus][] = [
     ["draft", "published"],
@@ -53,6 +57,43 @@ describe("CompetitionRules.assertTransition", () => {
 
     it("rejects a transition to the current status", () => {
         expect(() => CompetitionRules.assertTransition("active", "active")).toThrow(ConflictError);
+    });
+});
+
+describe("project showcase phases", () => {
+    it.each([
+        ["draft", false],
+        ["published", false],
+        ["registration_open", false],
+        ["registration_closed", false],
+        ["paused", false],
+        ["active", false],
+        ["judging", false],
+        ["voting", true],
+        ["completed", true],
+        ["archived", true],
+    ] as const)("%s exposes projects: %s", (status, published) => {
+        expect(isProjectShowcasePublished(status)).toBe(published);
+    });
+});
+
+describe("CompetitionRules.assertBoardApprovalRevocable", () => {
+    it("allows revoking approval while the edition is a draft", () => {
+        expect(() => CompetitionRules.assertBoardApprovalRevocable("draft")).not.toThrow();
+    });
+
+    it.each([
+        "published",
+        "registration_open",
+        "registration_closed",
+        "active",
+        "judging",
+        "voting",
+        "paused",
+        "completed",
+        "archived",
+    ] as const)("refuses revoking approval for a %s edition", (status) => {
+        expect(() => CompetitionRules.assertBoardApprovalRevocable(status)).toThrow(ConflictError);
     });
 });
 

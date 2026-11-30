@@ -35,9 +35,13 @@ export const httpUrlSchema = z
     .url()
     .max(2048)
     .refine((value) => {
-        const protocol = new URL(value).protocol;
-        return protocol === "http:" || protocol === "https:";
-    }, "Use an http or https URL.");
+        const url = new URL(value);
+        if (url.protocol !== "http:" && url.protocol !== "https:") {
+            return false;
+        }
+        // Credentials in a shared URL leak secrets into logs and UI.
+        return url.username === "" && url.password === "";
+    }, "Use an http or https URL without embedded credentials.");
 
 export const cursorSchema = z.string().max(512);
 export const limitSchema = z.coerce.number().int().min(1).max(100).default(20);

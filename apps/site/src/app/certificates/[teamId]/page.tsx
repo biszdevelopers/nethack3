@@ -119,6 +119,9 @@ export default async function CertificatePage({
                     </div>
 
                     <div className="flex flex-col items-center gap-3">
+                        <Badge variant="outline" size="md">
+                            {certificate.team.status.replaceAll("_", " ")}
+                        </Badge>
                         {certificate.rank === null ? null : (
                             <p className="text-xl font-semibold">
                                 Rank #{String(certificate.rank)}

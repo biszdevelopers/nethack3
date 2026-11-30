@@ -13,6 +13,7 @@ function productionEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEn
         BASIS_AUTH_ISSUER: "https://auth.nethack.example",
         BASIS_AUTH_CLIENT_ID: "nethack-production-client",
         BASIS_AUTH_CLIENT_SECRET: "a-production-secret-value",
+        BASIS_AUTH_RESOURCE_SECRET: "a-production-resource-secret",
         BASIS_AUTH_REDIRECT_URI: "https://api.nethack.example/api/v1/auth/callback",
         BASIS_AUTH_POST_LOGOUT_REDIRECT_URI: "https://app.nethack.example/",
         SESSION_ENCRYPTION_KEYS: KEY,
@@ -40,6 +41,14 @@ describe("loadConfiguration", () => {
         expect(() =>
             loadConfiguration(productionEnv({ BASIS_AUTH_CLIENT_ID: "nethack-dev" })),
         ).toThrow(/development Basis Auth client ID/);
+    });
+
+    it("rejects the development resource secret in production", () => {
+        expect(() =>
+            loadConfiguration(
+                productionEnv({ BASIS_AUTH_RESOURCE_SECRET: "nethack-dev-resource-secret" }),
+            ),
+        ).toThrow(/development Basis Auth resource secret/);
     });
 
     it("requires HTTPS for the post-logout redirect in production", () => {

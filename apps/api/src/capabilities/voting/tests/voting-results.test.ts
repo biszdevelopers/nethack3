@@ -86,6 +86,37 @@ describe("tallyVoteUnits", () => {
         ]);
     });
 
+    it("counts a voting unit that left the submission unselected as zero", () => {
+        const result = tallyVoteUnits(
+            [
+                ballot("u1", { [ALPHA]: 5 }),
+                ballot("u2", { [BETA]: 5 }),
+                ballot("u3", { [BETA]: 4 }),
+            ],
+            new Map([
+                ["u1", membership(TEAM_ONE, "ready")],
+                ["u2", membership(TEAM_TWO, "ready")],
+                ["u3", membership(TEAM_TWO, "ready")],
+            ]),
+            new Set([ALPHA, BETA]),
+        );
+
+        expect(result.tallies).toEqual([
+            {
+                submissionId: ALPHA,
+                votes: 1,
+                totalStars: 5,
+                averageStars: 2.5,
+            },
+            {
+                submissionId: BETA,
+                votes: 2,
+                totalStars: 9,
+                averageStars: 2.25,
+            },
+        ]);
+    });
+
     it("treats every teamless judge or organizer as its own unit", () => {
         const result = tallyVoteUnits(
             [ballot("u1", { [ALPHA]: 5 }), ballot("u2", { [ALPHA]: 1 })],

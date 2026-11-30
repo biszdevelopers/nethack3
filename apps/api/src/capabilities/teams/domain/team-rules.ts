@@ -96,6 +96,19 @@ export class TeamRules {
         }
     }
 
+    /**
+     * Joining a team requires an active organization membership, so a removed
+     * or suspended member cannot accept a pending invitation.
+     */
+    static assertActiveParticipantRole(role: OrganizationRole | null): void {
+        if (role === null) {
+            throw new ForbiddenError(
+                "An active organization membership is required to join a team.",
+            );
+        }
+        TeamRules.assertParticipantRole(role);
+    }
+
     static limits(edition: EditionTeamPolicy, division: DivisionTeamPolicy | null): TeamSizeLimits {
         return {
             min: division?.minTeamSize ?? edition.teamMinSize,

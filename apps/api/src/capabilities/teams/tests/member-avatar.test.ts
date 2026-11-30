@@ -7,6 +7,7 @@ const projectDetailMemberSchema = projectDetailSchema.shape.members.element;
 const teamMember = {
     userId: "f1000000-0000-4000-8000-000000000011",
     displayName: "Fixture Participant",
+    email: "member@example.test",
     avatarUrl: "https://example.com/avatar.png",
     role: "captain",
     joinedAt: "2026-01-01T00:00:00.000Z",

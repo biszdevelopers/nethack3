@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { SubmissionStatus } from "@nethack/contracts";
 import type { AuthContext } from "../../../authentication/types.js";
 import type { Clock } from "../../../core/clock.js";
 import { ConflictError, ValidationError } from "../../../core/errors.js";
@@ -77,14 +78,14 @@ function project(overrides: Partial<ProjectSummary> = {}): ProjectSummary {
     };
 }
 
-function submissionRow() {
+function submissionRow(status: SubmissionStatus = "draft") {
     return {
         id: SUBMISSION_ID,
         organizationId: ORGANIZATION_ID,
         editionId: EDITION_ID,
         projectId: PROJECT_ID,
         teamId: TEAM_ID,
-        status: "draft" as const,
+        status,
         currentVersion: 0,
         submittedAt: null,
         reviewNote: "",
@@ -101,11 +102,12 @@ function serviceFor(options: {
     readonly teamSubmissions?: number;
     readonly insert?: () => Promise<unknown>;
     readonly endsAt?: string;
+    readonly status?: SubmissionStatus;
 }): {
     readonly service: SubmissionService;
     readonly repository: Record<string, ReturnType<typeof vi.fn>>;
 } {
-    const row = submissionRow();
+    const row = submissionRow(options.status);
     const repository = {
         findByProjectId: vi.fn(async () => null),
         countByTeam: vi.fn(async () => options.teamSubmissions ?? 0),
@@ -258,6 +260,57 @@ describe("SubmissionService submitted description", () => {
                 title: "Version",
                 summary: "Summary",
                 descriptionMarkdown: "Draft only.",
+                repositoryUrl: null,
+                demoUrl: null,
+                submit: false,
+            },
+            null,
+        );
+
+        expect(repository.insertVersion).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses a new version while the submission is submitted", async () => {
+        const { service, repository } = serviceFor({
+            teamMember: true,
+            status: "submitted",
+        });
+
+        await expect(
+            service.createVersion(
+                memberAuth,
+                ORGANIZATION_ID,
+                "participant",
+                SUBMISSION_ID,
+                {
+                    title: "Version",
+                    summary: "Summary",
+                    descriptionMarkdown: "A draft revision after the first submission.",
+                    repositoryUrl: null,
+                    demoUrl: null,
+                    submit: false,
+                },
+                null,
+            ),
+        ).rejects.toThrow(/cannot receive a new version/i);
+        expect(repository.insertVersion).not.toHaveBeenCalled();
+    });
+
+    it("allows a new version after an organizer reopened the submission", async () => {
+        const { service, repository } = serviceFor({
+            teamMember: true,
+            status: "changes_requested",
+        });
+
+        await service.createVersion(
+            memberAuth,
+            ORGANIZATION_ID,
+            "participant",
+            SUBMISSION_ID,
+            {
+                title: "Version",
+                summary: "Summary",
+                descriptionMarkdown: "A reopened submission accepts a revision.",
                 repositoryUrl: null,
                 demoUrl: null,
                 submit: false,

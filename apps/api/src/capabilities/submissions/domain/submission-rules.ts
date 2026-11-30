@@ -12,12 +12,11 @@ export type EditionSubmissionWindow = SubmissionWindowEdition;
 
 const MIN_SUBMITTED_DESCRIPTION = 30;
 
-/** Revision is allowed while a submission is not locked by review. */
-const REVISABLE_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
-    "draft",
-    "submitted",
-    "changes_requested",
-]);
+/**
+ * A new version is allowed before the first submission and after an organizer
+ * reopen. Once submitted, only review, withdrawal, or a reopen can move it.
+ */
+const REVISABLE_STATUSES: ReadonlySet<SubmissionStatus> = new Set(["draft", "changes_requested"]);
 
 const WITHDRAWABLE_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
     "draft",

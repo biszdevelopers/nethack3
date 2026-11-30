@@ -1,0 +1,2 @@
+ALTER TABLE "ballots" DROP CONSTRAINT "ballots_reasoning_length_check";--> statement-breakpoint
+ALTER TABLE "ballots" ADD CONSTRAINT "ballots_reasoning_length_check" CHECK (length("ballots"."reasoning") <= 10000);

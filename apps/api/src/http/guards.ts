@@ -148,6 +148,10 @@ export class AuthGuard {
         this.requireRole(access, ORGANIZER_ROLES);
     }
 
+    requireOwner(access: OrganizationAccess): void {
+        this.requireRole(access, ["owner"]);
+    }
+
     requireGlobalAdministrator(auth: AuthContext): void {
         if (!auth.globalAdministrator) {
             throw new ForbiddenError("Global administrator privileges are required.");

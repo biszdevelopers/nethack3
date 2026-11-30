@@ -57,4 +57,15 @@ describe("external URL validation", () => {
             expect(httpUrlSchema.safeParse(value).success, value).toBe(false);
         }
     });
+
+    it("rejects URLs with embedded credentials", () => {
+        for (const value of [
+            "https://user:secret@example.com/repo",
+            "https://user@example.com/repo",
+            "http://:secret@example.com/repo",
+            "https://user:@example.com/repo",
+        ]) {
+            expect(httpUrlSchema.safeParse(value).success, value).toBe(false);
+        }
+    });
 });

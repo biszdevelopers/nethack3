@@ -195,11 +195,17 @@ describe("SubmissionRules review transitions", () => {
 });
 
 describe("SubmissionRules revision and withdrawal", () => {
-    it("allows revisions only before review locks the submission", () => {
-        for (const status of ["draft", "submitted", "changes_requested"] as const) {
+    it("rejects a submitted version until an organizer reopens it", () => {
+        expect(() => SubmissionRules.assertRevisable("submitted")).toThrow(ConflictError);
+        expect(() => SubmissionRules.assertRevisable("changes_requested")).not.toThrow();
+    });
+
+    it("allows new versions only for drafts and reopened submissions", () => {
+        for (const status of ["draft", "changes_requested"] as const) {
             expect(() => SubmissionRules.assertRevisable(status)).not.toThrow();
         }
         for (const status of [
+            "submitted",
             "under_review",
             "accepted",
             "rejected",

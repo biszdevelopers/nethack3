@@ -191,7 +191,7 @@ test.describe("star voting", () => {
                     { submissionId: fixtureId, stars: 5 },
                     { submissionId: labId, stars: 5 },
                 ],
-                "x".repeat(2001),
+                "x".repeat(10_001),
             );
             expect(status).toBe(400);
         });

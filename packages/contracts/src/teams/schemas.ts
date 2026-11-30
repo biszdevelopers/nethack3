@@ -83,6 +83,7 @@ export const teamDetailSchema = teamSchema.extend({
         z.object({
             userId: idSchema,
             displayName: z.string(),
+            email: emailSchema.nullable(),
             avatarUrl: httpUrlSchema.nullable(),
             role: teamRoleSchema,
             joinedAt: isoDateTimeSchema,

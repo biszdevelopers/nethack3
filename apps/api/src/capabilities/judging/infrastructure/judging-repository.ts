@@ -786,10 +786,11 @@ export class JudgingRepository {
         return rows[0] ?? null;
     }
 
-    async countConfiguredAssignmentsForEdition(
+    async countConfiguredAssignmentsForJudge(
         db: DatabaseExecutor,
         organizationId: string,
         editionId: string,
+        judgeUserId: string,
     ): Promise<number> {
         const rows = await db
             .select({ count: sql<number>`count(*)::int` })
@@ -798,6 +799,7 @@ export class JudgingRepository {
                 and(
                     eq(judgeAssignments.organizationId, organizationId),
                     eq(judgeAssignments.editionId, editionId),
+                    eq(judgeAssignments.judgeUserId, judgeUserId),
                     isNotNull(judgeAssignments.assignedByUserId),
                 ),
             );

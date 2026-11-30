@@ -100,6 +100,7 @@ export const authTransactions = pgTable(
         codeVerifierEncrypted: text("code_verifier_encrypted").notNull(),
         tokenKeyVersion: integer("token_key_version").notNull().default(1),
         returnTo: text("return_to"),
+        preLoginUserId: uuid("pre_login_user_id"),
         ipHash: text("ip_hash"),
         createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
         expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

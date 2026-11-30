@@ -20,6 +20,9 @@ export async function setMockUser(user: MockUser): Promise<void> {
 }
 
 export async function signIn(page: Page, user: MockUser = USERS.participant): Promise<void> {
+    // Start from a clean browser session: a login started while signed in as
+    // another account is rejected as a session mismatch.
+    await page.context().clearCookies();
     await setMockUser(user);
     await page.goto("/sign-in");
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();

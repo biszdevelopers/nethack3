@@ -6,10 +6,10 @@ import type {
     TeamStatus,
 } from "@nethack/contracts";
 import type { AuthContext } from "../../../authentication/types.js";
-import { NotFoundError } from "../../../core/errors.js";
+import { ConflictError, NotFoundError } from "../../../core/errors.js";
 import type { AuditLogger } from "../../../infrastructure/audit/audit-logger.js";
 import type { DatabaseConnection } from "../../../infrastructure/database/client.js";
-import type { CompetitionsContract } from "../../competitions/contracts.js";
+import type { CompetitionsContract, EditionSummary } from "../../competitions/contracts.js";
 import type { JudgingContract } from "../../judging/contracts.js";
 import type { ParticipantsContract } from "../../participants/contracts.js";
 import type { ProjectsContract } from "../../projects/contracts.js";
@@ -110,7 +110,17 @@ export class EditionAdministrationService {
                 action: "competition.edition.deleted",
                 entityType: "competition_edition",
                 entityId: editionId,
-                metadata: { editionId, name: edition.name, slug: edition.slug },
+                metadata: {
+                    editionId,
+                    name: edition.name,
+                    slug: edition.slug,
+                    before: {
+                        editionId,
+                        name: edition.name,
+                        slug: edition.slug,
+                        status: edition.status,
+                    },
+                },
                 ip,
             }),
         );
@@ -208,6 +218,8 @@ export class EditionAdministrationService {
         teamId: string,
         ip: string | null,
     ): Promise<void> {
+        const edition = await this.requireEdition(organizationId, editionId);
+        AdministrationRules.assertTeamDeletionAllowed(edition.status);
         await this.requireTeamInEdition(organizationId, editionId, teamId);
         await this.sources.teams.forceDeleteTeam(
             { userId: auth.user.id, ip },
@@ -223,7 +235,8 @@ export class EditionAdministrationService {
         teamIds: readonly string[],
         ip: string | null,
     ): Promise<void> {
-        await this.requireEdition(organizationId, editionId);
+        const edition = await this.requireEdition(organizationId, editionId);
+        AdministrationRules.assertTeamDeletionAllowed(edition.status);
         await this.sources.teams.forceDeleteTeams(
             { userId: auth.user.id, ip },
             organizationId,
@@ -256,15 +269,26 @@ export class EditionAdministrationService {
         const results = await this.sources.judging.listEditionResults(organizationId, editionId);
         const result = results.find((candidate) => candidate.submissionId === submissionId);
         AdministrationRules.assertNoSubmittedEvaluations(result?.submittedCount ?? 0);
-        // Clear People's Choice stars first so a resubmission cannot inherit the
-        // votes earned by the previous version. Reopening runs only after the
-        // cleanup commits.
-        await this.sources.voting.removeSubmissionVotes(organizationId, submissionId);
-        await this.sources.submissions.reopenSubmission(
+        // Validate before touching votes. A retry after a failed vote clear sees
+        // the submission already in the requested reopened status and proceeds.
+        if (submission.status !== "submitted" && submission.status !== input.status) {
+            throw new ConflictError("Only a submitted submission can be reopened.");
+        }
+        // Reopen first so a failed reopen cannot leave votes deleted. If the vote
+        // clear then fails, the next attempt skips the reopen and retries the
+        // clear, so old People's Choice stars still cannot survive a resubmission.
+        if (submission.status === "submitted") {
+            await this.sources.submissions.reopenSubmission(
+                { userId: auth.user.id, ip },
+                organizationId,
+                submissionId,
+                input.status,
+            );
+        }
+        await this.sources.voting.removeSubmissionVotes(
             { userId: auth.user.id, ip },
             organizationId,
             submissionId,
-            input.status,
         );
     }
 
@@ -380,11 +404,15 @@ export class EditionAdministrationService {
         }
     }
 
-    private async requireEdition(organizationId: string, editionId: string): Promise<void> {
+    private async requireEdition(
+        organizationId: string,
+        editionId: string,
+    ): Promise<EditionSummary> {
         const edition = await this.sources.editions.getEdition(organizationId, editionId);
         if (edition === null) {
             throw new NotFoundError("The competition edition was not found.");
         }
+        return edition;
     }
 }
 

@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { FastifyRequest } from "fastify";
 import {
     acceptTeamInvitationRequestSchema,
     auditLogSchema,
@@ -28,15 +27,6 @@ const teamParams = z.object({ teamId: z.uuid() });
 const teamMemberParams = z.object({ teamId: z.uuid(), userId: z.uuid() });
 const invitationParams = z.object({ invitationId: z.uuid() });
 const teamInvitationParams = z.object({ teamId: z.uuid(), invitationId: z.uuid() });
-const uuidSchema = z.uuid();
-
-function organizationContext(request: FastifyRequest): string {
-    const value = request.headers["x-nethack-organization-id"];
-    if (typeof value !== "string" || !uuidSchema.safeParse(value).success) {
-        throw new ValidationError("An organization context is required.");
-    }
-    return value;
-}
 
 export async function registerTeamRoutes(
     app: NethackServer,
@@ -157,8 +147,13 @@ export async function registerTeamRoutes(
         },
         async (request) => {
             const auth = await guard.require(request);
-            const organizationId = organizationContext(request);
-            return service.acceptInvitation(auth, organizationId, request.body.token, request.ip);
+            const access = await guard.requireOrganization(request, auth);
+            return service.acceptInvitation(
+                auth,
+                access.organizationId,
+                request.body.token,
+                request.ip,
+            );
         },
     );
 

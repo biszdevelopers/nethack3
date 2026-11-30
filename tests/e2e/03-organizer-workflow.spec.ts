@@ -226,6 +226,16 @@ test.describe("organizer workflow", () => {
         await editForm.getByRole("button", { name: "Save edition" }).click();
         await expectToast(page, "Edition saved");
 
+        const editionId = new URL(page.url()).searchParams.get("edition");
+        expect(editionId).not.toBeNull();
+        await page.goto(`/judging/rubrics?edition=${String(editionId)}`);
+        await page.getByRole("button", { name: "New rubric" }).click();
+        await page.getByLabel("Name", { exact: true }).fill("Blank shell rubric");
+        await page.getByLabel("Criterion 1 name").fill("Impact");
+        await page.getByRole("button", { name: "Create rubric" }).click();
+        await expectToast(page, "Rubric created");
+
+        await page.goto(`/competitions/manage?edition=${String(editionId)}`);
         await page.getByRole("button", { name: "Publish edition" }).click();
         await expectToast(page, "Edition published");
     });

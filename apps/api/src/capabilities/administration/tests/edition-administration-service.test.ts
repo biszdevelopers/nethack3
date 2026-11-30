@@ -546,7 +546,7 @@ describe("EditionAdministrationService", () => {
         expect(reopenSubmission).not.toHaveBeenCalled();
     });
 
-    it("clears the submission's votes before reopening it", async () => {
+    it("reopens the submission before clearing its votes", async () => {
         const {
             sources: contractSources,
             reopenSubmission,
@@ -564,17 +564,131 @@ describe("EditionAdministrationService", () => {
             null,
         );
 
-        expect(removeSubmissionVotes).toHaveBeenCalledWith(organizationId, submissionId);
         expect(reopenSubmission).toHaveBeenCalledWith(
             { userId, ip: null },
             organizationId,
             submissionId,
             "changes_requested",
         );
-        expect(removeSubmissionVotes.mock.invocationCallOrder[0]).toBeLessThan(
-            reopenSubmission.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
+        expect(removeSubmissionVotes).toHaveBeenCalledWith(
+            { userId, ip: null },
+            organizationId,
+            submissionId,
+        );
+        expect(reopenSubmission.mock.invocationCallOrder[0]).toBeLessThan(
+            removeSubmissionVotes.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
         );
     });
+
+    it("refuses a submission that is neither submitted nor already reopened", async () => {
+        const {
+            sources: contractSources,
+            reopenSubmission,
+            removeSubmissionVotes,
+        } = sources({
+            submissions: [submission("accepted")],
+            results: [result(0)],
+        });
+
+        await expect(
+            service(contractSources).reopenSubmission(
+                auth(),
+                organizationId,
+                editionId,
+                submissionId,
+                { status: "draft" },
+                null,
+            ),
+        ).rejects.toBeInstanceOf(ConflictError);
+        expect(reopenSubmission).not.toHaveBeenCalled();
+        expect(removeSubmissionVotes).not.toHaveBeenCalled();
+    });
+
+    it("retries the vote clear after a failed clear without reopening twice", async () => {
+        const {
+            sources: baseSources,
+            reopenSubmission,
+            removeSubmissionVotes,
+        } = sources({
+            results: [result(0)],
+        });
+        let status: SubmissionStatus = "submitted";
+        const contractSources: EditionAdministrationSources = {
+            ...baseSources,
+            submissions: {
+                ...baseSources.submissions,
+                getSubmission: async () => submission(status),
+            },
+        };
+        removeSubmissionVotes.mockRejectedValueOnce(new Error("vote clear failed"));
+
+        await expect(
+            service(contractSources).reopenSubmission(
+                auth(),
+                organizationId,
+                editionId,
+                submissionId,
+                { status: "draft" },
+                null,
+            ),
+        ).rejects.toThrow("vote clear failed");
+        expect(reopenSubmission).toHaveBeenCalledTimes(1);
+
+        status = "draft";
+        await service(contractSources).reopenSubmission(
+            auth(),
+            organizationId,
+            editionId,
+            submissionId,
+            { status: "draft" },
+            null,
+        );
+
+        expect(reopenSubmission).toHaveBeenCalledTimes(1);
+        expect(removeSubmissionVotes).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("EditionAdministrationService team deletion freeze", () => {
+    it.each(["completed", "archived"] as const)(
+        "refuses force deleting one team in a %s edition",
+        async (status) => {
+            const { sources: contractSources, forceDeleteTeam } = sources({
+                edition: editionWithStatus(status),
+            });
+
+            await expect(
+                service(contractSources).deleteTeam(
+                    auth(),
+                    organizationId,
+                    editionId,
+                    teamId,
+                    null,
+                ),
+            ).rejects.toBeInstanceOf(ConflictError);
+            expect(forceDeleteTeam).not.toHaveBeenCalled();
+        },
+    );
+
+    it.each(["completed", "archived"] as const)(
+        "refuses force deleting teams in bulk in a %s edition",
+        async (status) => {
+            const { sources: contractSources, forceDeleteTeams } = sources({
+                edition: editionWithStatus(status),
+            });
+
+            await expect(
+                service(contractSources).deleteTeams(
+                    auth(),
+                    organizationId,
+                    editionId,
+                    [teamId],
+                    null,
+                ),
+            ).rejects.toBeInstanceOf(ConflictError);
+            expect(forceDeleteTeams).not.toHaveBeenCalled();
+        },
+    );
 });
 
 describe("EditionAdministrationService.deleteEdition", () => {
@@ -664,7 +778,17 @@ describe("EditionAdministrationService.deleteEdition", () => {
             action: "competition.edition.deleted",
             entityType: "competition_edition",
             entityId: editionId,
-            metadata: { editionId, name: "Edition", slug: "edition" },
+            metadata: {
+                editionId,
+                name: "Edition",
+                slug: "edition",
+                before: {
+                    editionId,
+                    name: "Edition",
+                    slug: "edition",
+                    status: "draft",
+                },
+            },
             ip: "203.0.113.10",
         });
     });

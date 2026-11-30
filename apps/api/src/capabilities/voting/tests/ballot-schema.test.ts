@@ -72,7 +72,13 @@ describe("castBallotRequestSchema", () => {
         expect(
             castBallotRequestSchema.safeParse({
                 scores,
-                reasoning: "x".repeat(2001),
+                reasoning: "x".repeat(10_000),
+            }).success,
+        ).toBe(true);
+        expect(
+            castBallotRequestSchema.safeParse({
+                scores,
+                reasoning: "x".repeat(10_001),
             }).success,
         ).toBe(false);
     });
